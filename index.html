@@ -544,6 +544,7 @@
     let movedDuringDrag = false;
 
     function getTexturePath(card) {
+      if (!card.face) return '';
       return `images/Card Face Textures/${card.face.file}_of_${card.suit.toLowerCase()}.png`;
     }
 
@@ -577,8 +578,8 @@
       updateCardStyle(el, card);
 
       const img = document.createElement('img');
-      img.src = getTexturePath(card);
-      img.alt = `${card.face.name} of ${card.suit}`;
+      if (card.face) img.src = getTexturePath(card);
+      img.alt = card.face ? `${card.face.name} of ${card.suit}` : 'Face-down card';
       el.appendChild(img);
 
       attachDrag(el, card);
@@ -598,6 +599,13 @@
       el.style.zIndex = card.zIndex;
       el.style.transform = `rotate(${card.rotation}deg)`;
       el.classList.toggle('facedown', card.faceDown);
+      el.title = card.hand ? `P${card.hand}'s hand${card.locked ? ' (private)' : ' (your hand)'}` : 'Shared table';
+      const img = el.querySelector('img');
+      if (img) {
+        if (card.face) img.src = getTexturePath(card);
+        else img.removeAttribute('src');
+        img.alt = card.face ? `${card.face.name} of ${card.suit}` : 'Face-down card';
+      }
     }
 
     // functions for token deployment
@@ -748,7 +756,7 @@
 
     function attachDrag(el, item) {
       el.addEventListener('mousedown', (e) => {
-        if (e.button !== 0 || !connected) return;
+        if (e.button !== 0 || !connected || item.locked) return;
         dragTarget = { item, el };
         movedDuringDrag = false;
         startClickPos = { x: e.clientX, y: e.clientY };
@@ -767,6 +775,7 @@
       if (Math.hypot(e.clientX - startClickPos.x, e.clientY - startClickPos.y) > 4) {
         movedDuringDrag = true;
       }
+      if (!movedDuringDrag) return;
       const tableRect = document.getElementById('tabletop').getBoundingClientRect();
       dragTarget.item.x = (e.clientX - tableRect.left) / boardScale - dragOffsetX;
       dragTarget.item.y = (e.clientY - tableRect.top) / boardScale - dragOffsetY;
@@ -779,7 +788,7 @@
     });
 
     window.addEventListener('mouseup', () => {
-      if (dragTarget) sendAction('move', {id: dragTarget.item.id, x: dragTarget.item.x, y: dragTarget.item.y});
+      if (dragTarget && movedDuringDrag) sendAction('move', {id: dragTarget.item.id, x: dragTarget.item.x, y: dragTarget.item.y});
       dragTarget = null;
     });
     window.addEventListener('blur', () => { dragTarget = null; });
@@ -787,7 +796,7 @@
     // functions for pop ups
     function openModal(cardId) {
       const card = tableCards.find(c => c.id === cardId);
-      if (!card) return;
+      if (!card || card.locked) { closeModal(); return; }
       activeCardId = cardId;
 
       document.getElementById('modal-title').textContent =
@@ -796,7 +805,8 @@
         card.faceDown ? 'Flip to reveal card details' : `Value: ${card.face.value} | Face Card: ${card.face.isFace}`;
 
       const img = document.getElementById('modal-img');
-      img.src = getTexturePath(card);
+      if (card.face) img.src = getTexturePath(card);
+      else img.removeAttribute('src');
       img.style.visibility = card.faceDown ? 'hidden' : 'visible';
 
       document.getElementById('card-modal').classList.add('active');
@@ -812,9 +822,7 @@
     function rotateActiveCard() { sendAction('rotate', {id: activeCardId}); }
     // adjusted for 4 players
     function moveActiveToZone(player) {
-      const positions = {player1: [558, 578], player2: [558, 14], player3: [24, 290], player4: [1090, 290]};
-      const [x, y] = positions[player];
-      sendAction('move', {id: activeCardId, x, y});
+      sendAction('hand', {id: activeCardId, hand: Number(player.replace('player', ''))});
       closeModal();
     }
 
@@ -829,6 +837,18 @@
     let revision = -1;
     let serverId = null;
     const room = new URLSearchParams(location.search).get('room') || 'main';
+    let playerSeat = null;
+    const tokenKey = 'tabletop-player:' + room;
+    let playerToken = '';
+    // Embedded browsers may block storage; keep the current seat in memory then.
+    try { playerToken = sessionStorage.getItem(tokenKey) || ''; } catch {}
+    function savePlayerToken(token) {
+      playerToken = token;
+      try {
+        if (token) sessionStorage.setItem(tokenKey, token);
+        else sessionStorage.removeItem(tokenKey);
+      } catch {}
+    }
     const inviteButton = document.getElementById('invite-button');
     const invitePanel = document.getElementById('invite-panel');
     const inviteLink = document.getElementById('invite-link');
@@ -884,7 +904,7 @@
     }
     function setConnection(value) {
       connected = value;
-      status.textContent = value ? `Connected — Room: ${room}` : 'Disconnected — reconnecting…';
+      status.textContent = value ? `You are P${playerSeat} — Room: ${room}` : 'Disconnected — reconnecting…';
       document.querySelectorAll('header button, #card-modal button, #token-context-menu button').forEach(button => {
         if (button.closest('.invite-container')) return;
         button.disabled = !value;
@@ -894,6 +914,11 @@
       if (serverId !== state.serverId) { revision = -1; serverId = state.serverId; }
       if (state.revision < revision) return;
       revision = state.revision;
+      playerSeat = state.seat;
+      for (let seat = 1; seat <= 4; seat++) {
+        const label = document.querySelector(`#zone-player${seat} .zone-label`);
+        label.textContent = `P${seat}${seat === playerSeat ? ' (You)' : ''} Hand — ${state.occupiedSeats.includes(seat) ? 'Joined' : 'Empty'}`;
+      }
       deck = state.deck;
       topZIndex = state.topZIndex;
       function reconcile(previous, incoming, create, style) {
@@ -905,7 +930,10 @@
         return incoming.map(data => {
           let item = previous.find(item => item.id === data.id);
           if (!item) { item = data; create(item); }
-          else if (dragTarget?.item !== item) Object.assign(item, data);
+          else if (dragTarget?.item !== item || data.locked) {
+            if (data.locked && dragTarget?.item === item) dragTarget = null;
+            Object.assign(item, data);
+          }
           const el = document.getElementById(item.id);
           el.style.left = `${item.x}px`;
           el.style.top = `${item.y}px`;
@@ -924,10 +952,29 @@
       }
       if (activeTokenId && !tokens.some(item => item.id === activeTokenId)) closeTokenMenu();
     }
-    async function request(options) {
-      const response = await fetch(endpoint, {...options, cache: 'no-store', signal: AbortSignal.timeout(5000)});
-      const state = await response.json();
-      if (!response.ok) throw new Error(state.error || 'Connection failed');
+    async function request(options = {}, joining = false) {
+      const url = joining ? '/api/join?room=' + encodeURIComponent(room) : endpoint;
+      const response = await fetch(url, {...options, headers: {...options.headers, 'X-Player-Token': playerToken}, cache: 'no-store', signal: AbortSignal.timeout(5000)});
+      const error = new Error();
+      error.status = response.status;
+      let state;
+      try { state = await response.json(); }
+      catch {
+        error.message = 'The server is not serving the tabletop API. Restart python pythonBackend/client.py and open its address.';
+        throw error;
+      }
+      if (response.status === 401) savePlayerToken('');
+      if (!response.ok) {
+        error.message = state.error || `Server error (${response.status})`;
+        throw error;
+      }
+      if (!Number.isInteger(state.seat) || !Array.isArray(state.occupiedSeats)) {
+        error.message = 'The Python server is out of date. Restart python pythonBackend/client.py, then refresh this page.';
+        throw error;
+      }
+      if (state.playerToken) {
+        savePlayerToken(state.playerToken);
+      }
       applyState(state);
       setConnection(true);
     }
@@ -938,15 +985,34 @@
           await request({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action, ...fields})});
           return true;
         } catch (error) {
-          setConnection(false);
-          status.textContent = error.message + ' — reconnecting…';
+          if (error.status === 400) {
+            // A rejected game action does not mean the connection was lost.
+            status.textContent = error.message;
+          } else showConnectionError(error);
           return false;
         }
       });
       return actionQueue;
     }
+    function showConnectionError(error) {
+      setConnection(false);
+      if (error.status === 409) status.textContent = error.message + ' Waiting for a seat…';
+      else if (error.status) status.textContent = error.message;
+      else if (error.name === 'TypeError' || error.name === 'TimeoutError' || error.name === 'AbortError') {
+        status.textContent = 'Cannot reach the host. Check that Python is running and you are on the same network — retrying…';
+      } else status.textContent = 'Table error: ' + error.message + '. Refresh this page.';
+    }
     async function syncTable() {
-      try { await request(); } catch (error) { setConnection(false); status.textContent = error.message + ' — reconnecting…'; }
+      try {
+        if (!playerToken) await request({method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}, true);
+        else {
+          try { await request(); }
+          catch (error) {
+            if (error.status !== 401) throw error;
+            await request({method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}, true);
+          }
+        }
+      } catch (error) { showConnectionError(error); }
       setTimeout(syncTable, connected ? 200 : 1500);
     }
     window.addEventListener('resize', fitBoard);
