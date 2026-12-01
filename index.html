@@ -223,6 +223,9 @@
       position: absolute;
       border-radius: 50%;
       background-color: #111315;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
       border: 3px solid #f8f9fa;
       box-shadow: 0 4px 10px rgba(0,0,0,0.5);
       cursor: grab;
@@ -231,6 +234,53 @@
     .token.small  { width: 26px; height: 26px; }
     .token.medium { width: 42px; height: 42px; }
     .token.large  { width: 62px; height: 62px; }
+
+    /* Native-style context menu for the selected token. */
+    .token-context-menu {
+      position: fixed;
+      z-index: 2147483647;
+      width: 220px;
+      max-width: calc(100vw - 16px);
+      max-height: calc(100vh - 16px);
+      overflow-y: auto;
+      padding: 6px;
+      background: #252527;
+      color: #f4f4f5;
+      border: 1px solid #48484c;
+      border-radius: 8px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .token-context-menu[hidden] { display: none; }
+
+    .token-context-menu button {
+      display: grid;
+      grid-template-columns: 20px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 9px 8px;
+      border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      font-size: 0.85rem;
+      font-weight: 400;
+      text-align: left;
+      cursor: default;
+    }
+
+    .token-context-menu button:hover,
+    .token-context-menu button:focus-visible {
+      background: #3b3b3f;
+      outline: 1px solid #68686f;
+      outline-offset: -1px;
+    }
+
+    .token-context-menu .menu-check { text-align: center; color: #a8dadc; }
+    .token-context-menu .menu-detail { color: #b5b5bc; font-size: 0.75rem; }
+    .token-context-menu .menu-separator { height: 1px; margin: 5px 2px; background: #48484c; }
+    .token-context-menu .menu-label { padding: 5px 8px 3px; color: #b5b5bc; font-size: 0.75rem; }
+    .token-context-menu .delete-token { color: #ffb4ab; }
 
     /* added dice with simple rolling and movement */
     .die {
@@ -323,7 +373,7 @@
   <header>
     <div>
       <strong>2D Tabletop Sandbox</strong>
-      <div class="hint">Drag cards, tokens, or dice | Click a die to roll | Double-click or Right-click a card for menu</div>
+      <div class="hint">Drag cards, tokens, or dice | Click a die to roll | Right-click a card or token for its menu</div>
     </div>
     <div class="toolbar-group">
       <button onclick="spawnCardFromDeck(false)">Draw Card</button>
@@ -395,6 +445,38 @@
     </div>
   </div>
 
+  <div id="token-context-menu" class="token-context-menu" role="menu" aria-label="Token options" hidden>
+    <button type="button" role="menuitem" id="token-upload-image">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="8" cy="8" r="1.5" />
+        <path d="m3 17 6-6 4 4 3-3 5 5" />
+      </svg>
+      <span>Upload image…</span>
+    </button>
+    <div class="menu-separator" role="separator"></div>
+    <div class="menu-label" id="token-size-label">Token size</div>
+    <div role="group" aria-labelledby="token-size-label">
+      <button type="button" role="menuitemradio" aria-checked="false" data-token-size="small">
+        <span class="menu-check" aria-hidden="true"></span><span>Small</span><span class="menu-detail">26 px</span>
+      </button>
+      <button type="button" role="menuitemradio" aria-checked="false" data-token-size="medium">
+        <span class="menu-check" aria-hidden="true"></span><span>Medium</span><span class="menu-detail">42 px</span>
+      </button>
+      <button type="button" role="menuitemradio" aria-checked="false" data-token-size="large">
+        <span class="menu-check" aria-hidden="true"></span><span>Large</span><span class="menu-detail">62 px</span>
+      </button>
+    </div>
+    <div class="menu-separator" role="separator"></div>
+    <button type="button" role="menuitem" id="token-delete" class="delete-token">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
+      </svg>
+      <span>Delete token</span>
+    </button>
+  </div>
+  <input type="file" id="token-image-input" accept="image/*" aria-label="Choose a token image" hidden>
+
   <script>
     const SUITS = ['HEARTS', 'DIAMONDS', 'SPADES', 'CLUBS'];
     const FACES = [
@@ -420,6 +502,10 @@
     let topZIndex = 10;
     let activeCardId = null;
     let toastTimeout = null;
+    let activeTokenId = null;
+    let pendingTokenImageId = null;
+    const tokenMenu = document.getElementById('token-context-menu');
+    const tokenImageInput = document.getElementById('token-image-input');
 
     // Shared drag state
     let dragTarget = null;
@@ -549,6 +635,9 @@
       const token = {
         id: `token_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         size,
+        imageUrl: null,
+        imageName: '',
+        imageRequestId: 0,
         x: (rect.width / 2 - 20) + (Math.random() * 80 - 40),
         y: (rect.height / 2 - 20) + (Math.random() * 80 - 40),
         zIndex: ++topZIndex
@@ -565,19 +654,159 @@
       el.style.left = `${token.x}px`;
       el.style.top = `${token.y}px`;
       el.style.zIndex = token.zIndex;
-      el.title = `Token (${token.size}) — Right-click to cycle size`;
+      el.tabIndex = 0;
+      el.setAttribute('aria-haspopup', 'menu');
+      el.setAttribute('aria-controls', 'token-context-menu');
+      el.setAttribute('aria-expanded', 'false');
+      updateTokenAppearance(el, token);
 
       attachDrag(el, token);
 
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        const sizes = ['small', 'medium', 'large'];
-        token.size = sizes[(sizes.indexOf(token.size) + 1) % sizes.length];
-        el.className = `token ${token.size}`;
+        e.stopPropagation();
+        openTokenMenu(token, e.clientX, e.clientY);
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+          e.preventDefault();
+          const rect = el.getBoundingClientRect();
+          openTokenMenu(token, rect.right, rect.top);
+        }
       });
 
       document.getElementById('tabletop').appendChild(el);
     }
+
+    function updateTokenAppearance(el, token) {
+      el.className = `token ${token.size}`;
+      el.style.backgroundImage = token.imageUrl ? `url("${token.imageUrl}")` : '';
+      el.title = `Token (${token.size}) — Right-click for token options`;
+      el.setAttribute('aria-label', `${token.size} token${token.imageName ? ': ' + token.imageName : ''}`);
+    }
+
+    function openTokenMenu(token, x, y) {
+      closeTokenMenu();
+      activeTokenId = token.id;
+      dragTarget = null;
+      document.getElementById(token.id).setAttribute('aria-expanded', 'true');
+      tokenMenu.querySelectorAll('[data-token-size]').forEach(button => {
+        const selected = button.dataset.tokenSize === token.size;
+        button.setAttribute('aria-checked', String(selected));
+        button.querySelector('.menu-check').textContent = selected ? '✓' : '';
+      });
+      tokenMenu.hidden = false;
+      // Keep the full menu visible when a token is near a window edge.
+      tokenMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - tokenMenu.offsetWidth - 8))}px`;
+      tokenMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - tokenMenu.offsetHeight - 8))}px`;
+      tokenMenu.querySelector('button').focus({ preventScroll: true });
+    }
+
+    function closeTokenMenu(restoreFocus = false) {
+      const owner = activeTokenId && document.getElementById(activeTokenId);
+      tokenMenu.hidden = true;
+      activeTokenId = null;
+      if (owner) {
+        owner.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) owner.focus({ preventScroll: true });
+      }
+    }
+
+    tokenMenu.addEventListener('contextmenu', e => e.preventDefault());
+    document.addEventListener('pointerdown', e => {
+      if (!tokenMenu.contains(e.target)) closeTokenMenu();
+    });
+    document.addEventListener('contextmenu', e => {
+      if (!tokenMenu.contains(e.target)) closeTokenMenu();
+    });
+    window.addEventListener('resize', () => closeTokenMenu());
+    window.addEventListener('blur', () => closeTokenMenu());
+    document.addEventListener('keydown', e => {
+      if (tokenMenu.hidden) return;
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        closeTokenMenu(true);
+        if (e.key === 'Escape') e.preventDefault();
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault();
+        const items = [...tokenMenu.querySelectorAll('button')];
+        const current = items.indexOf(document.activeElement);
+        let next = e.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        if (e.key === 'Home') next = 0;
+        if (e.key === 'End') next = items.length - 1;
+        items[next].focus();
+      }
+    });
+
+    tokenMenu.querySelectorAll('[data-token-size]').forEach(button => {
+      button.addEventListener('click', () => {
+        const token = tokens.find(item => item.id === activeTokenId);
+        if (!token) return closeTokenMenu();
+        const el = document.getElementById(token.id);
+        const oldWidth = el.offsetWidth;
+        token.size = button.dataset.tokenSize;
+        updateTokenAppearance(el, token);
+        const board = document.getElementById('tabletop');
+        const shift = (oldWidth - el.offsetWidth) / 2;
+        token.x = Math.max(0, Math.min(token.x + shift, board.clientWidth - el.offsetWidth));
+        token.y = Math.max(0, Math.min(token.y + shift, board.clientHeight - el.offsetHeight));
+        el.style.left = `${token.x}px`;
+        el.style.top = `${token.y}px`;
+        closeTokenMenu(true);
+      });
+    });
+
+    document.getElementById('token-upload-image').addEventListener('click', () => {
+      pendingTokenImageId = activeTokenId;
+      closeTokenMenu(true);
+      tokenImageInput.value = ''; // Allow choosing the same file again.
+      tokenImageInput.click();
+    });
+
+    document.getElementById('token-delete').addEventListener('click', () => {
+      const index = tokens.findIndex(token => token.id === activeTokenId);
+      closeTokenMenu();
+      if (index === -1) return;
+      const [token] = tokens.splice(index, 1);
+      if (pendingTokenImageId === token.id) pendingTokenImageId = null;
+      if (dragTarget?.item === token) dragTarget = null;
+      if (token.imageUrl) URL.revokeObjectURL(token.imageUrl);
+      document.getElementById(token.id)?.remove();
+      const nextToken = tokens[Math.min(index, tokens.length - 1)];
+      const focusTarget = nextToken ? document.getElementById(nextToken.id) : document.getElementById('token-size');
+      focusTarget?.focus({ preventScroll: true });
+    });
+
+    tokenImageInput.addEventListener('change', () => {
+      const file = tokenImageInput.files[0];
+      const token = tokens.find(item => item.id === pendingTokenImageId);
+      pendingTokenImageId = null;
+      if (!file || !token) return;
+      if (file.type && !file.type.startsWith('image/')) {
+        alert('Please choose an image file.');
+        return;
+      }
+      const requestId = ++token.imageRequestId;
+      const imageUrl = URL.createObjectURL(file);
+      const preview = new Image();
+      preview.onload = () => {
+        // Ignore late loads after another upload or after the table is reset.
+        if (!tokens.includes(token) || requestId !== token.imageRequestId) {
+          URL.revokeObjectURL(imageUrl);
+          return;
+        }
+        if (token.imageUrl) URL.revokeObjectURL(token.imageUrl);
+        token.imageUrl = imageUrl;
+        token.imageName = file.name;
+        updateTokenAppearance(document.getElementById(token.id), token);
+      };
+      preview.onerror = () => {
+        URL.revokeObjectURL(imageUrl);
+        if (tokens.includes(token) && requestId === token.imageRequestId) {
+          alert('This file could not be loaded as an image. Please choose another image.');
+        }
+      };
+      preview.src = imageUrl;
+    });
 
     // added logic for dice
     function addDie() {
@@ -727,8 +956,13 @@
     }
 
     function resetTable() {
+      closeTokenMenu();
+      pendingTokenImageId = null;
       tableCards.forEach(c => document.getElementById(c.id)?.remove());
-      tokens.forEach(t => document.getElementById(t.id)?.remove());
+      tokens.forEach(t => {
+        if (t.imageUrl) URL.revokeObjectURL(t.imageUrl);
+        document.getElementById(t.id)?.remove();
+      });
       dice.forEach(d => document.getElementById(d.id)?.remove());
       tableCards = [];
       tokens = [];
