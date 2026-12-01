@@ -22,37 +22,42 @@
       overflow: hidden;
     }
 
-    /* Top Toolbar */
+    /* Top toolbar */
     header {
       background: #081c15;
       padding: 10px 20px;
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
       border-bottom: 2px solid #2d6a4f;
       z-index: 10000;
     }
 
     .toolbar-group {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       align-items: center;
     }
 
-    button {
+    button, select {
       background: #40916c;
       color: #fff;
       border: none;
-      padding: 8px 14px;
+      padding: 8px 12px;
       border-radius: 6px;
       font-weight: 600;
+      font-size: 0.85rem;
       cursor: pointer;
       transition: background 0.15s;
     }
 
-    button:hover { background: #52b788; }
+    button:hover, select:hover { background: #52b788; }
     button.secondary { background: #2d6a4f; }
     button.danger { background: #e76f51; }
+    select { background: #1b263b; border: 1px solid #415a77; }
 
     /* Freeform 2D Tabletop Canvas */
     #tabletop {
@@ -63,40 +68,67 @@
       overflow: hidden;
     }
 
-    /* Visual Hand Zones */
+    /* Visual Hand Zones -adjusted to 4 players */
     .hand-zone {
       position: absolute;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 75%;
-      height: 145px;
       border: 2px dashed rgba(255, 255, 255, 0.3);
       border-radius: 12px;
       background: rgba(0, 0, 0, 0.22);
       pointer-events: none;
       display: flex;
+      align-items: center;
       justify-content: center;
       padding: 6px;
     }
 
-    #zone-player2 { top: 12px; }
-    #zone-player1 { bottom: 12px; }
+    #zone-player1 {
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 55%;
+      height: 125px;
+    }
+
+    #zone-player2 {
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 55%;
+      height: 125px;
+    }
+
+    #zone-player3 {
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 130px;
+      height: 52%;
+    }
+
+    #zone-player4 {
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 130px;
+      height: 52%;
+    }
 
     .zone-label {
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       letter-spacing: 1px;
       text-transform: uppercase;
-      color: rgba(255, 255, 255, 0.6);
+      color: rgba(255, 255, 255, 0.65);
+      text-align: center;
     }
 
     /* Interactive Deck Widget on Table */
     #deck-pile {
       position: absolute;
-      left: 40px;
+      left: 165px;
       top: 50%;
       transform: translateY(-50%);
-      width: 96px;
-      height: 136px;
+      width: 90px;
+      height: 128px;
       border-radius: 8px;
       background: repeating-linear-gradient(
         45deg,
@@ -121,23 +153,46 @@
       background: rgba(0,0,0,0.75);
       padding: 4px 8px;
       border-radius: 4px;
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       font-weight: bold;
+    }
+
+    /* added a confirmation for the shuffle */
+    #shuffle-toast {
+      position: absolute;
+      top: 148px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(8, 28, 21, 0.92);
+      border: 1px solid #52b788;
+      border-radius: 8px;
+      padding: 6px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: #d8f3dc;
+      z-index: 25;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    #shuffle-toast.visible {
+      opacity: 1;
     }
 
     /* Draggable Cards */
     .card {
       position: absolute;
-      width: 92px;
-      height: 132px;
+      width: 84px;
+      height: 120px;
       background: #fff;
       border-radius: 8px;
       box-shadow: 0 4px 10px rgba(0,0,0,0.45);
       cursor: grab;
-      transition: transform 0.1s ease, box-shadow 0.1s ease;
+      transition: box-shadow 0.1s ease;
     }
 
-    .card:active {
+    .card:active, .token:active, .die:active {
       cursor: grabbing;
       box-shadow: 0 12px 24px rgba(0,0,0,0.7);
     }
@@ -163,6 +218,48 @@
 
     .card.facedown img { display: none; }
 
+    /* added draggable tokens with 3 sizes */
+    .token {
+      position: absolute;
+      border-radius: 50%;
+      background-color: #111315;
+      border: 3px solid #f8f9fa;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+      cursor: grab;
+    }
+
+    .token.small  { width: 26px; height: 26px; }
+    .token.medium { width: 42px; height: 42px; }
+    .token.large  { width: 62px; height: 62px; }
+
+    /* added dice with simple rolling and movement */
+    .die {
+      position: absolute;
+      width: 56px;
+      height: 56px;
+      background-color: #f8f9fa;
+      color: #111315;
+      border: 2px solid #081c15;
+      border-radius: 10px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.45);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+    }
+
+    .die .roll-num {
+      font-size: 1.3rem;
+      line-height: 1.1;
+    }
+
+    .die .die-type {
+      font-size: 0.65rem;
+      color: #495057;
+    }
+
     /* Pop-Up Modal */
     .modal-overlay {
       position: fixed;
@@ -181,14 +278,14 @@
       border: 2px solid #778da9;
       border-radius: 12px;
       padding: 20px;
-      width: 320px;
+      width: 330px;
       text-align: center;
       box-shadow: 0 12px 32px rgba(0,0,0,0.8);
     }
 
     .modal-preview {
-      width: 140px;
-      height: 200px;
+      width: 135px;
+      height: 192px;
       margin: 12px auto;
       background: #fff;
       border-radius: 8px;
@@ -222,39 +319,62 @@
   </style>
 </head>
 <body>
-
+  <!-- added the new token and die to the header-->
   <header>
     <div>
       <strong>2D Tabletop Sandbox</strong>
-      <div class="hint">Drag cards anywhere | Double-click or Right-click a card for Pop-Up Menu</div>
+      <div class="hint">Drag cards, tokens, or dice | Click a die to roll | Double-click or Right-click a card for menu</div>
     </div>
     <div class="toolbar-group">
-      <button onclick="spawnCardFromDeck(false)">Draw Face-Up</button>
-      <button class="secondary" onclick="spawnCardFromDeck(true)">Draw Face-Down</button>
-      <button onclick="dealSetup(5)">Quick Deal (5 Each)</button>
-      <button class="secondary" onclick="shuffleDeck()">Shuffle Deck</button>
-      <button class="danger" onclick="resetTable()">Gather All & Reset</button>
+      <button onclick="spawnCardFromDeck(false)">Draw Card</button>
+      <button class="secondary" onclick="dealSetup(5)">Deal 4 Players (5)</button>
+      <button class="secondary" onclick="shuffleDeck(true)">Shuffle Deck</button>
+
+      <select id="token-size">
+        <option value="small">Token: Small</option>
+        <option value="medium" selected>Token: Medium</option>
+        <option value="large">Token: Large</option>
+      </select>
+      <button onclick="addToken()">Add Token</button>
+
+      <select id="die-sides">
+        <option value="6" selected>d6</option>
+        <option value="4">d4</option>
+        <option value="8">d8</option>
+        <option value="10">d10</option>
+        <option value="12">d12</option>
+        <option value="20">d20</option>
+      </select>
+      <button onclick="addDie()">Add Die</button>
+
+      <button class="danger" onclick="resetTable()">Gather All &amp; Reset</button>
     </div>
   </header>
 
   <div id="tabletop">
-    <!-- Player 2 Hand Zone -->
+    <div id="shuffle-toast">Deck shuffled!</div>
+
+    <!-- 4 player hand zones -->
     <div class="hand-zone" id="zone-player2">
-      <div class="zone-label">Player 2 Hand Zone (Drop cards here)</div>
+      <div class="zone-label">Player 2 Hand Zone</div>
+    </div>
+    <div class="hand-zone" id="zone-player3">
+      <div class="zone-label">Player 3<br>Hand Zone</div>
+    </div>
+    <div class="hand-zone" id="zone-player4">
+      <div class="zone-label">Player 4<br>Hand Zone</div>
+    </div>
+    <div class="hand-zone" id="zone-player1">
+      <div class="zone-label">Player 1 Hand Zone</div>
     </div>
 
-    <!-- Deck Pile on Left -->
+    <!-- deck pile -->
     <div id="deck-pile" onclick="spawnCardFromDeck(false)" title="Click to draw a card">
       <span id="deck-count">52 Cards</span>
     </div>
-
-    <!-- Player 1 Hand Zone -->
-    <div class="hand-zone" id="zone-player1">
-      <div class="zone-label">Player 1 Hand Zone (Drop cards here)</div>
-    </div>
   </div>
 
-  <!-- Card Interaction Pop-Up -->
+  <!-- added a popup for card interaction, more descriptors and teleport to hand zones. -->
   <div class="modal-overlay" id="card-modal" onclick="closeModal()">
     <div class="modal-box" onclick="event.stopPropagation()">
       <h3 id="modal-title">Card</h3>
@@ -267,6 +387,8 @@
         <button onclick="rotateActiveCard()">Rotate 90°</button>
         <button class="secondary" onclick="moveActiveToZone('player1')">To P1 Hand</button>
         <button class="secondary" onclick="moveActiveToZone('player2')">To P2 Hand</button>
+        <button class="secondary" onclick="moveActiveToZone('player3')">To P3 Hand</button>
+        <button class="secondary" onclick="moveActiveToZone('player4')">To P4 Hand</button>
         <button class="danger full" onclick="returnActiveToDeck()">Return to Deck</button>
         <button class="full" style="background:#415a77" onclick="closeModal()">Close</button>
       </div>
@@ -292,14 +414,19 @@
     ];
 
     let deck = [];
-    let tableCards = []; // Cards currently out on the 2D table
+    let tableCards = [];
+    let tokens = [];
+    let dice = [];
     let topZIndex = 10;
     let activeCardId = null;
+    let toastTimeout = null;
 
-    // Dragging state
+    // Shared drag state
     let dragTarget = null;
     let dragOffsetX = 0;
     let dragOffsetY = 0;
+    let startClickPos = { x: 0, y: 0 };
+    let movedDuringDrag = false;
 
     function getTexturePath(card) {
       return `images/Card Face Textures/${card.face.file}_of_${card.suit.toLowerCase()}.png`;
@@ -313,7 +440,7 @@
             id: `card_${suit}_${face.name}`,
             suit,
             face,
-            x: 180,
+            x: 165,
             y: 250,
             rotation: 0,
             faceDown: false,
@@ -321,15 +448,27 @@
           });
         }
       }
-      shuffleDeck();
+      shuffleDeck(false);
     }
-
-    function shuffleDeck() {
+    // added a small notification for shuffling so users would know it happened.
+    function showShuffleConfirmation() {
+      const toast = document.getElementById('shuffle-toast');
+      toast.classList.add('visible');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.remove('visible');
+      }, 1600);
+    }
+    // feature for shuffling deck added
+    function shuffleDeck(notify = true) {
       for (let i = deck.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [deck[i], deck[j]] = [deck[j], deck[i]];
       }
       updateDeckUI();
+      if (notify) {
+        showShuffleConfirmation();
+      }
     }
 
     function updateDeckUI() {
@@ -338,21 +477,19 @@
       deckEl.style.opacity = deck.length === 0 ? '0.3' : '1';
     }
 
-    // Spawns a card onto the center of the table with slight random scatter
     function spawnCardFromDeck(faceDown = false, customX = null, customY = null) {
       if (deck.length === 0) {
         alert('Deck is empty!');
         return null;
       }
       const card = deck.pop();
-      const tabletop = document.getElementById('tabletop');
-      const rect = tabletop.getBoundingClientRect();
+      const rect = document.getElementById('tabletop').getBoundingClientRect();
 
       card.faceDown = faceDown;
       card.rotation = 0;
       card.zIndex = ++topZIndex;
-      card.x = customX !== null ? customX : (rect.width / 2 - 46) + (Math.random() * 60 - 30);
-      card.y = customY !== null ? customY : (rect.height / 2 - 66) + (Math.random() * 60 - 30);
+      card.x = customX !== null ? customX : (rect.width / 2 - 42) + (Math.random() * 60 - 30);
+      card.y = customY !== null ? customY : (rect.height / 2 - 60) + (Math.random() * 60 - 30);
 
       tableCards.push(card);
       createCardDOM(card);
@@ -360,14 +497,17 @@
       return card;
     }
 
-    // Preset helper: deals N cards into both players' hand zones
+    // quick deal feature for ease of use
     function dealSetup(count) {
       const rect = document.getElementById('tabletop').getBoundingClientRect();
-      const startX = rect.width / 2 - (count * 105) / 2;
+      const horizStart = rect.width / 2 - (count * 90) / 2;
+      const vertStart = rect.height / 2 - (count * 62) / 2;
 
       for (let i = 0; i < count; i++) {
-        if (deck.length > 0) spawnCardFromDeck(false, startX + i * 105, rect.height - 150);
-        if (deck.length > 0) spawnCardFromDeck(false, startX + i * 105, 20);
+        if (deck.length > 0) spawnCardFromDeck(false, horizStart + i * 90, rect.height - 122); // Player 1
+        if (deck.length > 0) spawnCardFromDeck(false, horizStart + i * 90, 14);              // Player 2
+        if (deck.length > 0) spawnCardFromDeck(false, 24, vertStart + i * 62);               // Player 3
+        if (deck.length > 0) spawnCardFromDeck(false, rect.width - 110, vertStart + i * 62); // Player 4
       }
     }
 
@@ -382,19 +522,8 @@
       img.alt = `${card.face.name} of ${card.suit}`;
       el.appendChild(img);
 
-      // Mouse Down -> Start Drag
-      el.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return; // Only left click drags
-        dragTarget = card;
-        card.zIndex = ++topZIndex;
-        el.style.zIndex = card.zIndex;
+      attachDrag(el, card);
 
-        const elRect = el.getBoundingClientRect();
-        dragOffsetX = e.clientX - elRect.left;
-        dragOffsetY = e.clientY - elRect.top;
-      });
-
-      // Double Click or Right Click -> Open Pop-Up Modal
       el.addEventListener('dblclick', () => openModal(card.id));
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
@@ -412,22 +541,117 @@
       el.classList.toggle('facedown', card.faceDown);
     }
 
-    // Global Mouse Move & Up for Smooth Dragging
+    // functions for token deployment
+    function addToken() {
+      const size = document.getElementById('token-size').value;
+      const rect = document.getElementById('tabletop').getBoundingClientRect();
+
+      const token = {
+        id: `token_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        size,
+        x: (rect.width / 2 - 20) + (Math.random() * 80 - 40),
+        y: (rect.height / 2 - 20) + (Math.random() * 80 - 40),
+        zIndex: ++topZIndex
+      };
+
+      tokens.push(token);
+      createTokenDOM(token);
+    }
+
+    function createTokenDOM(token) {
+      const el = document.createElement('div');
+      el.className = `token ${token.size}`;
+      el.id = token.id;
+      el.style.left = `${token.x}px`;
+      el.style.top = `${token.y}px`;
+      el.style.zIndex = token.zIndex;
+      el.title = `Token (${token.size}) — Right-click to cycle size`;
+
+      attachDrag(el, token);
+
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const sizes = ['small', 'medium', 'large'];
+        token.size = sizes[(sizes.indexOf(token.size) + 1) % sizes.length];
+        el.className = `token ${token.size}`;
+      });
+
+      document.getElementById('tabletop').appendChild(el);
+    }
+
+    // added logic for dice
+    function addDie() {
+      const sides = parseInt(document.getElementById('die-sides').value, 10) || 6;
+      const rect = document.getElementById('tabletop').getBoundingClientRect();
+
+      const die = {
+        id: `die_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        sides,
+        value: 1,
+        x: (rect.width / 2 - 28) + (Math.random() * 80 - 40),
+        y: (rect.height / 2 - 28) + (Math.random() * 80 - 40),
+        zIndex: ++topZIndex
+      };
+
+      dice.push(die);
+      createDieDOM(die);
+    }
+
+    function createDieDOM(die) {
+      const el = document.createElement('div');
+      el.className = 'die';
+      el.id = die.id;
+      el.style.left = `${die.x}px`;
+      el.style.top = `${die.y}px`;
+      el.style.zIndex = die.zIndex;
+      el.innerHTML = `<span class="roll-num">${die.value}</span><span class="die-type">d${die.sides}</span>`;
+
+      attachDrag(el, die);
+
+      el.addEventListener('click', () => {
+        if (movedDuringDrag) return;
+        const result = Math.floor(Math.random() * die.sides) + 1;
+        die.value = result;
+        el.querySelector('.roll-num').textContent = result;
+        console.log(`Rolled d${die.sides}: ${result}`);
+      });
+
+      document.getElementById('tabletop').appendChild(el);
+    }
+
+    function attachDrag(el, item) {
+      el.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        dragTarget = { item, el };
+        movedDuringDrag = false;
+        startClickPos = { x: e.clientX, y: e.clientY };
+
+        item.zIndex = ++topZIndex;
+        el.style.zIndex = item.zIndex;
+
+        const elRect = el.getBoundingClientRect();
+        dragOffsetX = e.clientX - elRect.left;
+        dragOffsetY = e.clientY - elRect.top;
+      });
+    }
+
     window.addEventListener('mousemove', (e) => {
       if (!dragTarget) return;
+      if (Math.hypot(e.clientX - startClickPos.x, e.clientY - startClickPos.y) > 4) {
+        movedDuringDrag = true;
+      }
       const tableRect = document.getElementById('tabletop').getBoundingClientRect();
-      dragTarget.x = e.clientX - tableRect.left - dragOffsetX;
-      dragTarget.y = e.clientY - tableRect.top - dragOffsetY;
-
-      const el = document.getElementById(dragTarget.id);
-      if (el) updateCardStyle(el, dragTarget);
+      dragTarget.item.x = e.clientX - tableRect.left - dragOffsetX;
+      dragTarget.item.y = e.clientY - tableRect.top - dragOffsetY;
+      dragTarget.el.style.left = `${dragTarget.item.x}px`;
+      dragTarget.el.style.top = `${dragTarget.item.y}px`;
     });
 
     window.addEventListener('mouseup', () => {
       dragTarget = null;
     });
 
-    // Pop-Up Modal Functions
+    // functions for pop ups
     function openModal(cardId) {
       const card = tableCards.find(c => c.id === cardId);
       if (!card) return;
@@ -455,7 +679,7 @@
       if (!card) return;
       card.faceDown = !card.faceDown;
       updateCardStyle(document.getElementById(card.id), card);
-      openModal(card.id); // Refresh modal preview
+      openModal(card.id);
     }
 
     function rotateActiveCard() {
@@ -464,13 +688,27 @@
       card.rotation = (card.rotation + 90) % 360;
       updateCardStyle(document.getElementById(card.id), card);
     }
-
+    // adjusted for 4 players
     function moveActiveToZone(player) {
       const card = tableCards.find(c => c.id === activeCardId);
       if (!card) return;
       const rect = document.getElementById('tabletop').getBoundingClientRect();
-      card.x = (rect.width / 2 - 46) + (Math.random() * 220 - 110);
-      card.y = player === 'player1' ? rect.height - 150 : 20;
+      const jitter = Math.random() * 140 - 70;
+
+      if (player === 'player1') {
+        card.x = rect.width / 2 - 42 + jitter;
+        card.y = rect.height - 122;
+      } else if (player === 'player2') {
+        card.x = rect.width / 2 - 42 + jitter;
+        card.y = 14;
+      } else if (player === 'player3') {
+        card.x = 24;
+        card.y = rect.height / 2 - 60 + jitter;
+      } else if (player === 'player4') {
+        card.x = rect.width - 110;
+        card.y = rect.height / 2 - 60 + jitter;
+      }
+
       card.zIndex = ++topZIndex;
       updateCardStyle(document.getElementById(card.id), card);
       closeModal();
@@ -490,11 +728,14 @@
 
     function resetTable() {
       tableCards.forEach(c => document.getElementById(c.id)?.remove());
+      tokens.forEach(t => document.getElementById(t.id)?.remove());
+      dice.forEach(d => document.getElementById(d.id)?.remove());
       tableCards = [];
+      tokens = [];
+      dice = [];
       buildDeck();
     }
 
-    // Initialize on load
     buildDeck();
   </script>
 </body>
