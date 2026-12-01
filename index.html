@@ -68,6 +68,9 @@
       overflow: hidden;
     }
 
+    #tabletop { flex: none; width: 1200px; height: 700px; transform-origin: top left; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+
     /* Visual Hand Zones -adjusted to 4 players */
     .hand-zone {
       position: absolute;
@@ -366,6 +369,21 @@
       font-size: 0.8rem;
       color: #95d5b2;
     }
+    header > div:first-child { flex: 1; }
+    header > .toolbar-group { order: 3; width: 100%; }
+    .invite-container { position: relative; align-self: flex-start; }
+    #invite-panel {
+      position: absolute; right: 0; top: calc(100% + 8px);
+      width: min(340px, calc(100vw - 40px)); padding: 16px;
+      background: #081c15; border: 1px solid #52b788; border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    #invite-panel p { margin: 8px 0; line-height: 1.4; }
+    #invite-link {
+      width: 100%; padding: 9px; margin-bottom: 10px;
+      background: #1b4332; color: white; border: 1px solid #52b788;
+      border-radius: 5px; user-select: text;
+    }
   </style>
 </head>
 <body>
@@ -373,6 +391,7 @@
   <header>
     <div>
       <strong>2D Tabletop Sandbox</strong>
+      <div id="connection-status" class="hint" role="status">Connecting…</div>
       <div class="hint">Drag cards, tokens, or dice | Click a die to roll | Right-click a card or token for its menu</div>
     </div>
     <div class="toolbar-group">
@@ -398,6 +417,16 @@
       <button onclick="addDie()">Add Die</button>
 
       <button class="danger" onclick="resetTable()">Gather All &amp; Reset</button>
+    </div>
+    <div class="invite-container">
+      <button id="invite-button" type="button" aria-expanded="false" aria-controls="invite-panel">Invite players</button>
+      <div id="invite-panel" role="region" aria-label="Invite players" hidden>
+        <strong>Invite players</strong>
+        <p class="hint">Send this link to players on the same Wi-Fi or local network.</p>
+        <input id="invite-link" type="text" readonly aria-label="Table invite link" placeholder="Finding host IP…">
+        <button id="copy-invite" type="button" disabled>Copy link</button>
+        <p id="invite-status" class="hint" role="status"></p>
+      </div>
     </div>
   </header>
 
@@ -518,24 +547,6 @@
       return `images/Card Face Textures/${card.face.file}_of_${card.suit.toLowerCase()}.png`;
     }
 
-    function buildDeck() {
-      deck = [];
-      for (const suit of SUITS) {
-        for (const face of FACES) {
-          deck.push({
-            id: `card_${suit}_${face.name}`,
-            suit,
-            face,
-            x: 165,
-            y: 250,
-            rotation: 0,
-            faceDown: false,
-            zIndex: 10
-          });
-        }
-      }
-      shuffleDeck(false);
-    }
     // added a small notification for shuffling so users would know it happened.
     function showShuffleConfirmation() {
       const toast = document.getElementById('shuffle-toast');
@@ -546,16 +557,7 @@
       }, 1600);
     }
     // feature for shuffling deck added
-    function shuffleDeck(notify = true) {
-      for (let i = deck.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [deck[i], deck[j]] = [deck[j], deck[i]];
-      }
-      updateDeckUI();
-      if (notify) {
-        showShuffleConfirmation();
-      }
-    }
+    function shuffleDeck() { sendAction('shuffle').then(ok => { if (ok) showShuffleConfirmation(); }); }
 
     function updateDeckUI() {
       const deckEl = document.getElementById('deck-pile');
@@ -563,39 +565,10 @@
       deckEl.style.opacity = deck.length === 0 ? '0.3' : '1';
     }
 
-    function spawnCardFromDeck(faceDown = false, customX = null, customY = null) {
-      if (deck.length === 0) {
-        alert('Deck is empty!');
-        return null;
-      }
-      const card = deck.pop();
-      const rect = document.getElementById('tabletop').getBoundingClientRect();
-
-      card.faceDown = faceDown;
-      card.rotation = 0;
-      card.zIndex = ++topZIndex;
-      card.x = customX !== null ? customX : (rect.width / 2 - 42) + (Math.random() * 60 - 30);
-      card.y = customY !== null ? customY : (rect.height / 2 - 60) + (Math.random() * 60 - 30);
-
-      tableCards.push(card);
-      createCardDOM(card);
-      updateDeckUI();
-      return card;
-    }
+    function spawnCardFromDeck() { sendAction('draw'); }
 
     // quick deal feature for ease of use
-    function dealSetup(count) {
-      const rect = document.getElementById('tabletop').getBoundingClientRect();
-      const horizStart = rect.width / 2 - (count * 90) / 2;
-      const vertStart = rect.height / 2 - (count * 62) / 2;
-
-      for (let i = 0; i < count; i++) {
-        if (deck.length > 0) spawnCardFromDeck(false, horizStart + i * 90, rect.height - 122); // Player 1
-        if (deck.length > 0) spawnCardFromDeck(false, horizStart + i * 90, 14);              // Player 2
-        if (deck.length > 0) spawnCardFromDeck(false, 24, vertStart + i * 62);               // Player 3
-        if (deck.length > 0) spawnCardFromDeck(false, rect.width - 110, vertStart + i * 62); // Player 4
-      }
-    }
+    function dealSetup() { sendAction('deal'); }
 
     function createCardDOM(card) {
       const el = document.createElement('div');
@@ -628,24 +601,7 @@
     }
 
     // functions for token deployment
-    function addToken() {
-      const size = document.getElementById('token-size').value;
-      const rect = document.getElementById('tabletop').getBoundingClientRect();
-
-      const token = {
-        id: `token_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        size,
-        imageUrl: null,
-        imageName: '',
-        imageRequestId: 0,
-        x: (rect.width / 2 - 20) + (Math.random() * 80 - 40),
-        y: (rect.height / 2 - 20) + (Math.random() * 80 - 40),
-        zIndex: ++topZIndex
-      };
-
-      tokens.push(token);
-      createTokenDOM(token);
-    }
+    function addToken() { sendAction('addToken', {size: document.getElementById('token-size').value}); }
 
     function createTokenDOM(token) {
       const el = document.createElement('div');
@@ -739,92 +695,37 @@
 
     tokenMenu.querySelectorAll('[data-token-size]').forEach(button => {
       button.addEventListener('click', () => {
-        const token = tokens.find(item => item.id === activeTokenId);
-        if (!token) return closeTokenMenu();
-        const el = document.getElementById(token.id);
-        const oldWidth = el.offsetWidth;
-        token.size = button.dataset.tokenSize;
-        updateTokenAppearance(el, token);
-        const board = document.getElementById('tabletop');
-        const shift = (oldWidth - el.offsetWidth) / 2;
-        token.x = Math.max(0, Math.min(token.x + shift, board.clientWidth - el.offsetWidth));
-        token.y = Math.max(0, Math.min(token.y + shift, board.clientHeight - el.offsetHeight));
-        el.style.left = `${token.x}px`;
-        el.style.top = `${token.y}px`;
+        sendAction('size', {id: activeTokenId, size: button.dataset.tokenSize});
         closeTokenMenu(true);
       });
     });
-
+    document.getElementById('token-delete').addEventListener('click', () => {
+      sendAction('delete', {id: activeTokenId});
+      closeTokenMenu();
+    });
     document.getElementById('token-upload-image').addEventListener('click', () => {
       pendingTokenImageId = activeTokenId;
       closeTokenMenu(true);
-      tokenImageInput.value = ''; // Allow choosing the same file again.
+      tokenImageInput.value = '';
       tokenImageInput.click();
     });
-
-    document.getElementById('token-delete').addEventListener('click', () => {
-      const index = tokens.findIndex(token => token.id === activeTokenId);
-      closeTokenMenu();
-      if (index === -1) return;
-      const [token] = tokens.splice(index, 1);
-      if (pendingTokenImageId === token.id) pendingTokenImageId = null;
-      if (dragTarget?.item === token) dragTarget = null;
-      if (token.imageUrl) URL.revokeObjectURL(token.imageUrl);
-      document.getElementById(token.id)?.remove();
-      const nextToken = tokens[Math.min(index, tokens.length - 1)];
-      const focusTarget = nextToken ? document.getElementById(nextToken.id) : document.getElementById('token-size');
-      focusTarget?.focus({ preventScroll: true });
-    });
-
     tokenImageInput.addEventListener('change', () => {
       const file = tokenImageInput.files[0];
-      const token = tokens.find(item => item.id === pendingTokenImageId);
+      const id = pendingTokenImageId;
       pendingTokenImageId = null;
-      if (!file || !token) return;
-      if (file.type && !file.type.startsWith('image/')) {
-        alert('Please choose an image file.');
+      if (!file || !id) return;
+      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > 500000) {
+        alert('Choose a PNG, JPEG, GIF or WebP image under 500 KB.');
         return;
       }
-      const requestId = ++token.imageRequestId;
-      const imageUrl = URL.createObjectURL(file);
-      const preview = new Image();
-      preview.onload = () => {
-        // Ignore late loads after another upload or after the table is reset.
-        if (!tokens.includes(token) || requestId !== token.imageRequestId) {
-          URL.revokeObjectURL(imageUrl);
-          return;
-        }
-        if (token.imageUrl) URL.revokeObjectURL(token.imageUrl);
-        token.imageUrl = imageUrl;
-        token.imageName = file.name;
-        updateTokenAppearance(document.getElementById(token.id), token);
-      };
-      preview.onerror = () => {
-        URL.revokeObjectURL(imageUrl);
-        if (tokens.includes(token) && requestId === token.imageRequestId) {
-          alert('This file could not be loaded as an image. Please choose another image.');
-        }
-      };
-      preview.src = imageUrl;
+      const reader = new FileReader();
+      reader.onload = () => sendAction('image', {id, imageUrl: reader.result, imageName: file.name});
+      reader.onerror = () => alert('The image could not be read.');
+      reader.readAsDataURL(file);
     });
 
     // added logic for dice
-    function addDie() {
-      const sides = parseInt(document.getElementById('die-sides').value, 10) || 6;
-      const rect = document.getElementById('tabletop').getBoundingClientRect();
-
-      const die = {
-        id: `die_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        sides,
-        value: 1,
-        x: (rect.width / 2 - 28) + (Math.random() * 80 - 40),
-        y: (rect.height / 2 - 28) + (Math.random() * 80 - 40),
-        zIndex: ++topZIndex
-      };
-
-      dice.push(die);
-      createDieDOM(die);
-    }
+    function addDie() { sendAction('addDie', {sides: Number(document.getElementById('die-sides').value)}); }
 
     function createDieDOM(die) {
       const el = document.createElement('div');
@@ -839,10 +740,7 @@
 
       el.addEventListener('click', () => {
         if (movedDuringDrag) return;
-        const result = Math.floor(Math.random() * die.sides) + 1;
-        die.value = result;
-        el.querySelector('.roll-num').textContent = result;
-        console.log(`Rolled d${die.sides}: ${result}`);
+        sendAction('roll', {id: die.id});
       });
 
       document.getElementById('tabletop').appendChild(el);
@@ -850,7 +748,7 @@
 
     function attachDrag(el, item) {
       el.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || !connected) return;
         dragTarget = { item, el };
         movedDuringDrag = false;
         startClickPos = { x: e.clientX, y: e.clientY };
@@ -859,8 +757,8 @@
         el.style.zIndex = item.zIndex;
 
         const elRect = el.getBoundingClientRect();
-        dragOffsetX = e.clientX - elRect.left;
-        dragOffsetY = e.clientY - elRect.top;
+        dragOffsetX = (e.clientX - elRect.left) / boardScale;
+        dragOffsetY = (e.clientY - elRect.top) / boardScale;
       });
     }
 
@@ -870,15 +768,21 @@
         movedDuringDrag = true;
       }
       const tableRect = document.getElementById('tabletop').getBoundingClientRect();
-      dragTarget.item.x = e.clientX - tableRect.left - dragOffsetX;
-      dragTarget.item.y = e.clientY - tableRect.top - dragOffsetY;
+      dragTarget.item.x = (e.clientX - tableRect.left) / boardScale - dragOffsetX;
+      dragTarget.item.y = (e.clientY - tableRect.top) / boardScale - dragOffsetY;
       dragTarget.el.style.left = `${dragTarget.item.x}px`;
       dragTarget.el.style.top = `${dragTarget.item.y}px`;
+      if (Date.now() - lastMoveSent > 80) {
+        lastMoveSent = Date.now();
+        sendAction('move', {id: dragTarget.item.id, x: dragTarget.item.x, y: dragTarget.item.y});
+      }
     });
 
     window.addEventListener('mouseup', () => {
+      if (dragTarget) sendAction('move', {id: dragTarget.item.id, x: dragTarget.item.x, y: dragTarget.item.y});
       dragTarget = null;
     });
+    window.addEventListener('blur', () => { dragTarget = null; });
 
     // functions for pop ups
     function openModal(cardId) {
@@ -903,74 +807,153 @@
       activeCardId = null;
     }
 
-    function flipActiveCard() {
-      const card = tableCards.find(c => c.id === activeCardId);
-      if (!card) return;
-      card.faceDown = !card.faceDown;
-      updateCardStyle(document.getElementById(card.id), card);
-      openModal(card.id);
-    }
+    function flipActiveCard() { sendAction('flip', {id: activeCardId}); }
 
-    function rotateActiveCard() {
-      const card = tableCards.find(c => c.id === activeCardId);
-      if (!card) return;
-      card.rotation = (card.rotation + 90) % 360;
-      updateCardStyle(document.getElementById(card.id), card);
-    }
+    function rotateActiveCard() { sendAction('rotate', {id: activeCardId}); }
     // adjusted for 4 players
     function moveActiveToZone(player) {
-      const card = tableCards.find(c => c.id === activeCardId);
-      if (!card) return;
-      const rect = document.getElementById('tabletop').getBoundingClientRect();
-      const jitter = Math.random() * 140 - 70;
+      const positions = {player1: [558, 578], player2: [558, 14], player3: [24, 290], player4: [1090, 290]};
+      const [x, y] = positions[player];
+      sendAction('move', {id: activeCardId, x, y});
+      closeModal();
+    }
 
-      if (player === 'player1') {
-        card.x = rect.width / 2 - 42 + jitter;
-        card.y = rect.height - 122;
-      } else if (player === 'player2') {
-        card.x = rect.width / 2 - 42 + jitter;
-        card.y = 14;
-      } else if (player === 'player3') {
-        card.x = 24;
-        card.y = rect.height / 2 - 60 + jitter;
-      } else if (player === 'player4') {
-        card.x = rect.width - 110;
-        card.y = rect.height / 2 - 60 + jitter;
+    function returnActiveToDeck() { sendAction('return', {id: activeCardId}); closeModal(); }
+
+    function resetTable() { sendAction('reset'); closeModal(); closeTokenMenu(); }
+
+    // A fixed logical board keeps positions identical across different screen sizes.
+    let boardScale = 1;
+    let lastMoveSent = 0;
+    let connected = false;
+    let revision = -1;
+    let serverId = null;
+    const room = new URLSearchParams(location.search).get('room') || 'main';
+    const inviteButton = document.getElementById('invite-button');
+    const invitePanel = document.getElementById('invite-panel');
+    const inviteLink = document.getElementById('invite-link');
+    const copyInvite = document.getElementById('copy-invite');
+    const inviteStatus = document.getElementById('invite-status');
+    function closeInvite() {
+      invitePanel.hidden = true;
+      inviteButton.setAttribute('aria-expanded', 'false');
+    }
+    inviteButton.addEventListener('click', async () => {
+      if (!invitePanel.hidden) { closeInvite(); return; }
+      invitePanel.hidden = false;
+      inviteButton.setAttribute('aria-expanded', 'true');
+      inviteLink.value = '';
+      copyInvite.disabled = true;
+      inviteStatus.textContent = 'Finding host IP…';
+      try {
+        if (location.protocol === 'file:') throw new Error('Open the table through the Python host first.');
+        const response = await fetch('/api/invite?room=' + encodeURIComponent(room), {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load invite link.');
+        inviteLink.value = data.url;
+        copyInvite.disabled = false;
+        inviteStatus.textContent = '';
+      } catch (error) {
+        inviteStatus.textContent = error.message;
       }
-
-      card.zIndex = ++topZIndex;
-      updateCardStyle(document.getElementById(card.id), card);
-      closeModal();
+    });
+    copyInvite.addEventListener('click', async () => {
+      inviteLink.focus();
+      inviteLink.select();
+      try {
+        if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(inviteLink.value);
+        else if (!document.execCommand('copy')) throw new Error('Copy unavailable');
+        inviteStatus.textContent = 'Link copied!';
+      } catch {
+        inviteStatus.textContent = 'Link selected. Press Ctrl+C (or Command+C) to copy.';
+      }
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!event.target.closest('.invite-container')) closeInvite();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !invitePanel.hidden) { closeInvite(); inviteButton.focus(); }
+    });
+    const endpoint = '/api/table?room=' + encodeURIComponent(room);
+    const status = document.getElementById('connection-status');
+    let actionQueue = Promise.resolve();
+    function fitBoard() {
+      const board = document.getElementById('tabletop');
+      boardScale = Math.min(innerWidth / 1200, Math.max(100, innerHeight - document.querySelector('header').offsetHeight) / 700);
+      board.style.transform = `scale(${boardScale})`;
     }
-
-    function returnActiveToDeck() {
-      const idx = tableCards.findIndex(c => c.id === activeCardId);
-      if (idx === -1) return;
-      const [card] = tableCards.splice(idx, 1);
-      document.getElementById(card.id)?.remove();
-      card.faceDown = false;
-      card.rotation = 0;
-      deck.push(card);
-      updateDeckUI();
-      closeModal();
-    }
-
-    function resetTable() {
-      closeTokenMenu();
-      pendingTokenImageId = null;
-      tableCards.forEach(c => document.getElementById(c.id)?.remove());
-      tokens.forEach(t => {
-        if (t.imageUrl) URL.revokeObjectURL(t.imageUrl);
-        document.getElementById(t.id)?.remove();
+    function setConnection(value) {
+      connected = value;
+      status.textContent = value ? `Connected — Room: ${room}` : 'Disconnected — reconnecting…';
+      document.querySelectorAll('header button, #card-modal button, #token-context-menu button').forEach(button => {
+        if (button.closest('.invite-container')) return;
+        button.disabled = !value;
       });
-      dice.forEach(d => document.getElementById(d.id)?.remove());
-      tableCards = [];
-      tokens = [];
-      dice = [];
-      buildDeck();
     }
-
-    buildDeck();
+    function applyState(state) {
+      if (serverId !== state.serverId) { revision = -1; serverId = state.serverId; }
+      if (state.revision < revision) return;
+      revision = state.revision;
+      deck = state.deck;
+      topZIndex = state.topZIndex;
+      function reconcile(previous, incoming, create, style) {
+        const ids = new Set(incoming.map(item => item.id));
+        previous.filter(item => !ids.has(item.id)).forEach(item => {
+          if (dragTarget?.item.id === item.id) dragTarget = null;
+          document.getElementById(item.id)?.remove();
+        });
+        return incoming.map(data => {
+          let item = previous.find(item => item.id === data.id);
+          if (!item) { item = data; create(item); }
+          else if (dragTarget?.item !== item) Object.assign(item, data);
+          const el = document.getElementById(item.id);
+          el.style.left = `${item.x}px`;
+          el.style.top = `${item.y}px`;
+          el.style.zIndex = item.zIndex;
+          style(el, item);
+          return item;
+        });
+      }
+      tableCards = reconcile(tableCards, state.tableCards, createCardDOM, updateCardStyle);
+      tokens = reconcile(tokens, state.tokens, createTokenDOM, updateTokenAppearance);
+      dice = reconcile(dice, state.dice, createDieDOM, (el, item) => { el.querySelector('.roll-num').textContent = item.value; });
+      updateDeckUI();
+      if (activeCardId) {
+        if (tableCards.some(item => item.id === activeCardId)) openModal(activeCardId);
+        else closeModal();
+      }
+      if (activeTokenId && !tokens.some(item => item.id === activeTokenId)) closeTokenMenu();
+    }
+    async function request(options) {
+      const response = await fetch(endpoint, {...options, cache: 'no-store', signal: AbortSignal.timeout(5000)});
+      const state = await response.json();
+      if (!response.ok) throw new Error(state.error || 'Connection failed');
+      applyState(state);
+      setConnection(true);
+    }
+    function sendAction(action, fields = {}) {
+      if (!connected) return Promise.resolve(false);
+      actionQueue = actionQueue.then(async () => {
+        try {
+          await request({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action, ...fields})});
+          return true;
+        } catch (error) {
+          setConnection(false);
+          status.textContent = error.message + ' — reconnecting…';
+          return false;
+        }
+      });
+      return actionQueue;
+    }
+    async function syncTable() {
+      try { await request(); } catch (error) { setConnection(false); status.textContent = error.message + ' — reconnecting…'; }
+      setTimeout(syncTable, connected ? 200 : 1500);
+    }
+    window.addEventListener('resize', fitBoard);
+    fitBoard();
+    setConnection(false);
+    if (location.protocol === 'file:') status.textContent = 'Start python pythonBackend/client.py, then open http://localhost:8080';
+    else syncTable();
   </script>
 </body>
 </html>
