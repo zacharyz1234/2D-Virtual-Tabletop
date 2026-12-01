@@ -2,6 +2,8 @@ package virtualTabletop.database;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +14,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -20,9 +23,26 @@ import java.util.Set;
 
 /** Host-side persistence. One instance owns one connection; public operations serialize access. */
 public final class TabletopDatabase implements AutoCloseable {
-    public record CardDefinition(long cardId, String name, String imagePath) { }
+    public record CardDefinition(long cardId, String name, String imagePath) {
+        public String imageUrl() { return assetUrl(imagePath); }
+    }
     public record CardCopy(long instanceId, long cardId, Long deckId, Long handId, Long position) { }
     public record Hand(long handId, String ownerReference) { }
+    /** Joined copy/design data for the web layer; visual properties remain in browser memory. */
+    public record CardView(long instanceId, long cardId, String name, String imagePath,
+                           String imageUrl, Long deckId, Long handId, Long position) { }
+    public record TableSetup(long deckId, List<Hand> hands) {
+        public TableSetup { hands = List.copyOf(hands); }
+    }
+    /** Host-only snapshot. The networking layer must filter private hands and hidden deck order. */
+    public record TableSnapshot(List<Long> deckIds, List<Hand> hands, List<CardView> cards,
+                                String backgroundImageUrl) {
+        public TableSnapshot {
+            deckIds = List.copyOf(deckIds);
+            hands = List.copyOf(hands);
+            cards = List.copyOf(cards);
+        }
+    }
 
     private enum Container {
         DECK("decks", "deck_id"), HAND("hands", "hand_id");
@@ -107,7 +127,7 @@ public final class TabletopDatabase implements AutoCloseable {
 
     public synchronized CardDefinition createCardDefinition(String name, String imagePath) throws SQLException {
         requireText(name, "name");
-        requireText(imagePath, "imagePath");
+        assetUrl(imagePath);
         long id = insert("INSERT INTO card_definitions(name, image_path) VALUES (?, ?)", name, imagePath);
         return new CardDefinition(id, name, imagePath);
     }
@@ -130,7 +150,7 @@ public final class TabletopDatabase implements AutoCloseable {
 
     public synchronized void updateCardDefinition(long cardId, String name, String imagePath) throws SQLException {
         requireText(name, "name");
-        requireText(imagePath, "imagePath");
+        assetUrl(imagePath);
         requireOne(update("UPDATE card_definitions SET name = ?, image_path = ? WHERE card_id = ?",
                 name, imagePath, cardId), "Card definition", cardId);
     }
@@ -143,13 +163,58 @@ public final class TabletopDatabase implements AutoCloseable {
     /** Creates a live deck. Input IDs are in draw order; repeated definitions create distinct copies. */
     public synchronized long createDeck(List<Long> cardIds) throws SQLException {
         List<Long> ids = List.copyOf(cardIds);
-        return write(() -> {
-            long deckId = insert("INSERT INTO decks DEFAULT VALUES");
-            for (int position = 0; position < ids.size(); position++) {
-                insert("INSERT INTO card_instances(card_id, deck_id, position) VALUES (?, ?, ?)",
-                        ids.get(position), deckId, position);
+        return write(() -> insertDeck(ids));
+    }
+
+    private long insertDeck(List<Long> ids) throws SQLException {
+        long deckId = insert("INSERT INTO decks DEFAULT VALUES");
+        for (int position = 0; position < ids.size(); position++) {
+            insert("INSERT INTO card_instances(card_id, deck_id, position) VALUES (?, ?, ?)",
+                    ids.get(position), deckId, position);
+        }
+        return deckId;
+    }
+
+    /** Registers exactly the 52 unsuffixed artwork files; repeated calls reuse existing paths. */
+    public synchronized List<CardDefinition> seedStandardCards(Path assetRoot) throws SQLException, IOException {
+        Path root = Objects.requireNonNull(assetRoot, "assetRoot").toAbsolutePath().normalize();
+        List<StandardCardCatalog.Entry> entries = StandardCardCatalog.entries();
+        // Validate the complete pack before making any writes.
+        for (var entry : entries) {
+            if (!Files.isRegularFile(root.resolve(entry.imagePath()))) {
+                throw new IOException("Missing standard card image: " + root.resolve(entry.imagePath()));
             }
-            return deckId;
+        }
+        return write(() -> {
+            List<CardDefinition> result = new ArrayList<>();
+            for (var entry : entries) {
+                CardDefinition existing = null;
+                try (PreparedStatement statement = prepare(
+                        "SELECT * FROM card_definitions WHERE image_path = ? ORDER BY card_id LIMIT 1", entry.imagePath());
+                     ResultSet rows = statement.executeQuery()) {
+                    if (rows.next()) { existing = definition(rows); }
+                }
+                result.add(existing != null ? existing : createCardDefinition(entry.name(), entry.imagePath()));
+            }
+            return List.copyOf(result);
+        });
+    }
+
+    /** Explicit new-game setup, not something to call every time a browser loads the page. */
+    public synchronized TableSetup createTable(List<Long> cardIds, List<String> ownerReferences,
+                                                boolean shuffle) throws SQLException {
+        List<Long> ids = new ArrayList<>(List.copyOf(cardIds));
+        List<String> owners = List.copyOf(ownerReferences);
+        if (owners.isEmpty() || new HashSet<>(owners).size() != owners.size()) {
+            throw new IllegalArgumentException("Provide distinct player references for the new table");
+        }
+        owners.forEach(owner -> requireText(owner, "ownerReference"));
+        if (shuffle) { Collections.shuffle(ids); }
+        return write(() -> {
+            long deck = insertDeck(ids);
+            List<Hand> hands = new ArrayList<>();
+            for (String owner : owners) { hands.add(createHand(owner)); }
+            return new TableSetup(deck, hands);
         });
     }
 
@@ -182,6 +247,51 @@ public final class TabletopDatabase implements AutoCloseable {
 
     public synchronized List<CardCopy> getHandCards(long handId) throws SQLException {
         return contained(Container.HAND, handId);
+    }
+
+    /** Cards outside a deck/hand are on the table; no coordinates or face/rotation state is stored. */
+    public synchronized List<CardCopy> getTableCards() throws SQLException {
+        return copies("SELECT * FROM card_instances WHERE deck_id IS NULL AND hand_id IS NULL ORDER BY instance_id");
+    }
+
+    public synchronized Optional<CardView> findCardView(long instanceId) throws SQLException {
+        List<CardView> result = views("WHERE c.instance_id = ?", instanceId);
+        return result.isEmpty() ? Optional.empty() : Optional.of(result.get(0));
+    }
+
+    public synchronized List<CardView> getDeckCardViews(long deckId) throws SQLException {
+        requireContainer(Container.DECK, deckId);
+        return views("WHERE c.deck_id = ? ORDER BY c.position", deckId);
+    }
+
+    public synchronized List<CardView> getHandCardViews(long handId) throws SQLException {
+        requireContainer(Container.HAND, handId);
+        return views("WHERE c.hand_id = ? ORDER BY c.position", handId);
+    }
+
+    public synchronized List<CardView> getTableCardViews() throws SQLException {
+        return views("WHERE c.deck_id IS NULL AND c.hand_id IS NULL ORDER BY c.instance_id");
+    }
+
+    /** Consistent host-side read; this is not an authorization-filtered browser response. */
+    public synchronized TableSnapshot getTableSnapshot() throws SQLException {
+        return transaction("BEGIN", () -> new TableSnapshot(listDeckIds(), listHands(),
+                views("ORDER BY c.instance_id"), getBackgroundImageUrl().orElse(null)));
+    }
+
+    private List<CardView> views(String suffix, Object... args) throws SQLException {
+        List<CardView> result = new ArrayList<>();
+        try (PreparedStatement statement = prepare("SELECT c.*, d.name, d.image_path FROM card_instances c "
+                + "JOIN card_definitions d ON d.card_id = c.card_id " + suffix, args);
+             ResultSet rows = statement.executeQuery()) {
+            while (rows.next()) {
+                String path = rows.getString("image_path");
+                result.add(new CardView(rows.getLong("instance_id"), rows.getLong("card_id"),
+                        rows.getString("name"), path, assetUrl(path), nullableLong(rows, "deck_id"),
+                        nullableLong(rows, "hand_id"), nullableLong(rows, "position")));
+            }
+        }
+        return List.copyOf(result);
     }
 
     /** Adds a new copy at the end of a live deck. */
@@ -217,6 +327,90 @@ public final class TabletopDatabase implements AutoCloseable {
                 result.add(copy(card.instanceId()));
             }
             return List.copyOf(result);
+        });
+    }
+
+    /** Draws the next copy out of a deck onto the table without inventing a player hand. */
+    public synchronized Optional<CardCopy> drawCardToTable(long deckId) throws SQLException {
+        return write(() -> {
+            requireContainer(Container.DECK, deckId);
+            List<CardCopy> top = copies("SELECT * FROM card_instances WHERE deck_id = ? ORDER BY position LIMIT 1", deckId);
+            if (top.isEmpty()) { return Optional.empty(); }
+            long id = top.get(0).instanceId();
+            unassignCard(id);
+            return Optional.of(copy(id));
+        });
+    }
+
+    /** Mirrors the frontend's setup: one card to each hand per round, in the supplied player order. */
+    public synchronized List<CardCopy> dealToHands(long deckId, List<Long> handIds, int cardsPerHand) throws SQLException {
+        List<Long> hands = List.copyOf(handIds);
+        if (cardsPerHand < 0 || hands.isEmpty() || new HashSet<>(hands).size() != hands.size()) {
+            throw new IllegalArgumentException("Provide distinct hands and a nonnegative cardsPerHand");
+        }
+        return write(() -> {
+            requireContainer(Container.DECK, deckId);
+            for (long hand : hands) { requireContainer(Container.HAND, hand); }
+            long requested = (long) cardsPerHand * hands.size();
+            List<CardCopy> source = copies("SELECT * FROM card_instances WHERE deck_id = ? ORDER BY position LIMIT ?",
+                    deckId, requested);
+            List<CardCopy> result = new ArrayList<>();
+            for (int i = 0; i < source.size(); i++) {
+                long hand = hands.get(i % hands.size());
+                long id = source.get(i).instanceId();
+                update("UPDATE card_instances SET deck_id = NULL, hand_id = ?, position = ? WHERE instance_id = ?",
+                        hand, nextPosition(Container.HAND, hand), id);
+                result.add(copy(id));
+            }
+            return List.copyOf(result);
+        });
+    }
+
+    /** Moves a table/hand copy into a player's hand; calling again for the same hand is a no-op. */
+    public synchronized CardCopy moveCardToHand(long instanceId, long handId) throws SQLException {
+        return write(() -> {
+            requireContainer(Container.HAND, handId);
+            CardCopy card = copy(instanceId);
+            if (card.deckId() != null) { throw new IllegalArgumentException("Draw a card before moving it to a hand"); }
+            if (Objects.equals(card.handId(), handId)) { return card; }
+            update("UPDATE card_instances SET hand_id = ?, position = ? WHERE instance_id = ?",
+                    handId, nextPosition(Container.HAND, handId), instanceId);
+            return copy(instanceId);
+        });
+    }
+
+    public synchronized List<CardCopy> shuffleDeck(long deckId) throws SQLException {
+        return write(() -> {
+            List<Long> order = new ArrayList<>(contained(Container.DECK, deckId).stream()
+                    .map(CardCopy::instanceId).toList());
+            Collections.shuffle(order);
+            reorder(Container.DECK, deckId, order);
+            return contained(Container.DECK, deckId);
+        });
+    }
+
+    /** Gathers only explicitly supplied off-deck copies; leaves other decks and definitions intact. */
+    public synchronized List<CardCopy> gatherCardsToDeck(long deckId, List<Long> offDeckInstanceIds,
+                                                         boolean shuffle) throws SQLException {
+        List<Long> ids = List.copyOf(offDeckInstanceIds);
+        if (new HashSet<>(ids).size() != ids.size()) { throw new IllegalArgumentException("Repeated card copy ID"); }
+        return write(() -> {
+            requireContainer(Container.DECK, deckId);
+            // Validate the complete selection before changing any memberships.
+            for (long id : ids) {
+                if (copy(id).deckId() != null) {
+                    throw new IllegalArgumentException("Gather selection must contain only table/hand copies");
+                }
+            }
+            for (long id : ids) {
+                update("UPDATE card_instances SET deck_id = ?, hand_id = NULL, position = ? WHERE instance_id = ?",
+                        deckId, nextPosition(Container.DECK, deckId), id);
+            }
+            List<Long> order = new ArrayList<>(contained(Container.DECK, deckId).stream()
+                    .map(CardCopy::instanceId).toList());
+            if (shuffle) { Collections.shuffle(order); }
+            reorder(Container.DECK, deckId, order);
+            return contained(Container.DECK, deckId);
         });
     }
 
@@ -276,9 +470,29 @@ public final class TabletopDatabase implements AutoCloseable {
 
     /** Pass null to clear the image. File existence and HTTP serving belong to the asset layer. */
     public synchronized void setBackgroundImagePath(String path) throws SQLException {
-        if (path != null) { requireText(path, "path"); }
+        if (path != null) { assetUrl(path); }
         requireOne(update("UPDATE table_settings SET background_image_path = ? WHERE settings_id = 1", path),
                 "Table settings", 1);
+    }
+
+    public synchronized Optional<String> getBackgroundImageUrl() throws SQLException {
+        return getBackgroundImagePath().map(TabletopDatabase::assetUrl);
+    }
+
+    /** URL for a future host route serving managed, project-relative image paths. Does not serve files. */
+    public static String assetUrl(String imagePath) {
+        requireText(imagePath, "imagePath");
+        String path = imagePath.replace('\\', '/');
+        if (path.startsWith("/") || path.contains(":")) {
+            throw new IllegalArgumentException("Image paths must be relative to the host asset root");
+        }
+        for (String segment : path.split("/", -1)) {
+            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+                throw new IllegalArgumentException("Image paths must not contain empty, . or .. segments");
+            }
+        }
+        try { return new URI(null, null, "/" + path, null).toASCIIString(); }
+        catch (URISyntaxException failure) { throw new IllegalArgumentException("Invalid image path", failure); }
     }
 
     private void reorder(Container container, long id, List<Long> order) throws SQLException {
@@ -379,7 +593,11 @@ public final class TabletopDatabase implements AutoCloseable {
     private interface Work<T> { T run() throws SQLException; }
 
     private <T> T write(Work<T> work) throws SQLException {
-        execute("BEGIN IMMEDIATE");
+        return transaction("BEGIN IMMEDIATE", work);
+    }
+
+    private <T> T transaction(String begin, Work<T> work) throws SQLException {
+        execute(begin);
         try {
             T result = work.run();
             execute("COMMIT");

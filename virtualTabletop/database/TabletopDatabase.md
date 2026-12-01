@@ -13,7 +13,7 @@ game rules. Those responsibilities belong to the game and networking layers.
 
 ## 1. Returned data: Java records
 
-The three records at the top of the class hold data returned from SQLite.
+The records at the top of the class hold data returned from SQLite.
 Records are compact Java data types with automatically generated accessors,
 such as `card.cardId()` or `hand.ownerReference()`.
 
@@ -22,6 +22,9 @@ such as `card.cardId()` or `hand.ownerReference()`.
 | `CardDefinition` | `cardId`, `name`, `imagePath` | A card design and its image reference. |
 | `CardCopy` | `instanceId`, `cardId`, `deckId`, `handId`, `position` | An individual copy of a definition and its current placement/order. |
 | `Hand` | `handId`, `ownerReference` | A hand and the player key associated with it. |
+| `CardView` | Copy/design IDs, name, image path/URL, deck/hand references, position | Joined data for the web adapter to serialize. |
+| `TableSetup` | `deckId`, `hands` | IDs created by one atomic new-game setup. |
+| `TableSnapshot` | `deckIds`, `hands`, `cards`, `backgroundImageUrl` | A consistent host-side read of current records; filter private information before sending to players. |
 
 A definition and a copy represent different things. Two Fire Dragon cards can
 share one definition, name, and image, while each copy has its own `instanceId`.
@@ -167,8 +170,10 @@ also coordinates separate connections to the same database file. This does not
 implement peer-to-peer synchronization; joining players communicate with the
 host through the networking layer.
 
-Separate read-method calls do not form one atomic snapshot. The game layer must
-also decide which information each player is allowed to receive.
+Separate read-method calls do not form one atomic snapshot. Use
+`getTableSnapshot()` when a consistent host-side read is needed. It uses a read
+transaction, and the game layer still decides which information each player
+is allowed to receive.
 
 ## 9. SQL and validation helpers
 
@@ -221,6 +226,44 @@ calls `close()` and releases the JDBC connection. Each repeated creation call
 creates new records; opening the file by itself does not duplicate or seed data.
 
 The existing console game is not yet connected to this API. For an entry point
-that initializes a database and prints its summary, see `DatabaseMain.java` in
-this directory. The broader schema and integration plan is in the
+that initializes a database, seeds the included 52 card definitions, and prints
+its summary, see `DatabaseMain.java` in this directory. The broader schema and integration plan is in the
 [database guide](../../database/README.md).
+
+## 11. Methods added for the HTML frontend
+
+The schema remains unchanged. Cards with neither a deck nor a hand are treated
+as table cards. Coordinates, rotation, face-down state, and stacking order stay
+in browser/host memory; this does not implement restoring those visual details
+after a host restart.
+
+| Method | Purpose |
+| --- | --- |
+| `seedStandardCards(assetRoot)` | Checks all 52 included artwork files and registers missing definitions in one transaction. Repeated calls reuse matching image paths and preserve custom records. |
+| `createTable(cardIds, ownerReferences, shuffle)` | Creates a live deck and player hands atomically. Call only for an explicit new game, not on each page load. |
+| `drawCardToTable(deckId)` | Moves the next existing copy onto the table. Returns an empty `Optional` for an empty deck. |
+| `dealToHands(deckId, handIds, cardsPerHand)` | Deals one card to each player in turn, appending to existing hands, in one transaction. A short deck produces a partial deal. |
+| `moveCardToHand(instanceId, handId)` | Transfers a table/hand copy to another hand. Calling it again for the same hand preserves its position. |
+| `shuffleDeck(deckId)` | Shuffles the target deck on the host and saves its order atomically. |
+| `gatherCardsToDeck(deckId, offDeckInstanceIds, shuffle)` | Keeps the current deck and gathers explicitly selected table/hand copies. It preserves custom definitions and other decks. |
+| `getTableCards()` | Lists all copies without deck/hand membership. |
+| `findCardView`, `getDeckCardViews`, `getHandCardViews`, `getTableCardViews` | Return joined names, artwork, and membership for frontend rendering. |
+| `getTableSnapshot()` | Reads current decks, hands, copies/designs, and background consistently for the host. |
+| `getBackgroundImageUrl()` | Returns the encoded image URL or an empty `Optional`. |
+| `assetUrl(relativePath)` | Converts a relative image reference to an encoded root-relative URL, including spaces. It does not serve files. |
+
+`StandardCardCatalog.java` supplies the standard 52 names and artwork references
+already used in `index.html`. It excludes alternate images and jokers. No extra
+database columns or third-party dependencies were added for this catalog.
+
+`CardDefinition` now has an `imageUrl()` accessor. New definitions, definition
+updates, and background updates validate that paths are relative with no empty,
+`.` or `..` segments; absolute filesystem paths and external URLs are rejected.
+Custom image uploads and image serving remain the web/network layer's job.
+
+The frontend should use the returned `instanceId` for each copy's identity,
+`name` for its label, and `imageUrl` for its image. The existing suit/rank-only
+JavaScript objects must be adapted by the frontend developer. The database
+currently supplies no `face`, `suit`, or game-rule values for custom designs.
+See the database guide's frontend integration section for the action mapping
+and a JSON response example.
