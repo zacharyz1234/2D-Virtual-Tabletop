@@ -20,6 +20,7 @@ such as `card.cardId()` or `hand.ownerReference()`.
 | Record | Fields | Meaning |
 | --- | --- | --- |
 | `CardDefinition` | `cardId`, `name`, `imagePath` | A card design and its image reference. |
+| `DeckEntry` | `name`, `imagePath`, `quantity` | Validated metadata supplied for one imported card design and its copies. |
 | `CardCopy` | `instanceId`, `cardId`, `deckId`, `handId`, `position` | An individual copy of a definition and its current placement/order. |
 | `Hand` | `handId`, `ownerReference` | A hand and the player key associated with it. |
 | `CardView` | Copy/design IDs, name, image path/URL, deck/hand references, position | Joined data for the web adapter to serialize. |
@@ -225,7 +226,12 @@ The class implements `AutoCloseable`, so leaving the try-with-resources block
 calls `close()` and releases the JDBC connection. Each repeated creation call
 creates new records; opening the file by itself does not duplicate or seed data.
 
-The existing console game is not yet connected to this API. For an entry point
+The existing console game is not connected to this API. The browser's Python
+host now calls the local Java `DatabaseServer` through `database_bridge.py`.
+`saveTableLayout()` checks every room copy appears exactly once and saves the
+whole deck/hand layout in one transaction. The host publishes its proposed
+state only after this call succeeds; visual properties remain in memory.
+For an entry point
 that initializes a database, seeds the included 52 card definitions, and prints
 its summary, see `DatabaseMain.java` in this directory. The broader schema and integration plan is in the
 [database guide](../../database/README.md).
@@ -240,6 +246,9 @@ after a host restart.
 | Method | Purpose |
 | --- | --- |
 | `seedStandardCards(assetRoot)` | Checks all 52 included artwork files and registers missing definitions in one transaction. Repeated calls reuse matching image paths and preserve custom records. |
+| `createCustomCard(name, imagePath)` | Atomically registers a custom definition and one table copy. An existing copy with the same image path is returned for a retry instead of creating a duplicate. |
+| `importCustomDeck(deckId, entries, replace)` | Returns the deck ID after atomically importing up to 500 copies in entry order. ID 0 creates a separate deck within that transaction; otherwise appends or replaces only the selected pile's remaining copies. Hands/table cards and definitions remain. |
+| `saveTableLayout(deckOrders, handOrders, tableIds)` | Saves all separate decks and hands in one transaction. Requires every deck and every existing copy exactly once. Pile names, ownership, original-pile associations and positions remain in host memory. |
 | `createTable(cardIds, ownerReferences, shuffle)` | Creates a live deck and player hands atomically. Call only for an explicit new game, not on each page load. |
 | `drawCardToTable(deckId)` | Moves the next existing copy onto the table. Returns an empty `Optional` for an empty deck. |
 | `dealToHands(deckId, handIds, cardsPerHand)` | Deals one card to each player in turn, appending to existing hands, in one transaction. A short deck produces a partial deal. |
@@ -261,9 +270,9 @@ updates, and background updates validate that paths are relative with no empty,
 `.` or `..` segments; absolute filesystem paths and external URLs are rejected.
 Custom image uploads and image serving remain the web/network layer's job.
 
-The frontend should use the returned `instanceId` for each copy's identity,
-`name` for its label, and `imageUrl` for its image. The existing suit/rank-only
-JavaScript objects must be adapted by the frontend developer. The database
-currently supplies no `face`, `suit`, or game-rule values for custom designs.
+The Python adapter retains `instanceId` internally and supplies opaque browser
+piece IDs, `name` for labels, and `imageUrl` for artwork. The frontend now handles
+generic custom cards without assuming suit/rank. The database supplies no
+`face`, `suit`, or game-rule values for custom designs.
 See the database guide's frontend integration section for the action mapping
 and a JSON response example.

@@ -4,10 +4,67 @@ This plan uses Java, JDBC, and SQLite for the approved scope: built-in and
 custom card definitions, individual card copies, current decks, player hands,
 their order, and a table background image. The initial SQL is in `schema.sql`.
 The Java/JDBC component is implemented in
-`virtualTabletop/database/TabletopDatabase.java`. The existing console game
-and the browser/network layer have not yet been connected to it.
+`virtualTabletop/database/TabletopDatabase.java`. The Python room server now
+calls the local Java database service; the earlier console game remains separate.
+
+## Integrated browser startup
+
+Start Java in terminal 1 from the project root:
+
+```powershell
+.\mvnw.cmd compile exec:java "-Dexec.mainClass=virtualTabletop.database.DatabaseServer"
+```
+
+Wait for port 8081 to be ready, then run `python pythonBackend/client.py` in
+terminal 2 and open `http://localhost:8080/`. See the root README for full setup.
+The Python host calls Java through `pythonBackend/database_bridge.py`; Python
+executes no SQL. The JDK HTTP server and Gson provide the local JSON interface.
+
+Each room gets a file in `data/rooms/<python-session-id>/<hex-room-name>.db`,
+seeded automatically. The standalone `data/tabletop.db` is a development catalog,
+not the browser's room file. Names are encoded to avoid Windows reserved names
+and case-insensitive collisions. No additional schema columns were needed.
+
+Python applies card actions to a candidate room state. `saveTableLayout()`
+validates a complete, unique set of copy IDs and atomically replaces deck/hand
+membership and ordering. Only successful saves are published to players. A lost
+response can be retried because a complete layout save is idempotent. The local
+Java service binds to loopback and rejects browser Origin requests.
+
+Player permissions, coordinates, rotations, flips, tokens, dice, and token
+images remain in Python memory. Internal database IDs, hidden names, and hidden
+image URLs are excluded from player responses. Restarting Python starts a new
+session; restoring an old visual table remains deferred.
 
 ## Ownership and scope
+
+### Portable deck bundles
+
+Each player can import/export their own ZIPs with `deck.json`, names, quantities,
+and image files. Each new import creates its own live deck in the existing `decks`
+table; players can have multiple independent piles in one room.
+See the root README for its format and limits. Python's `deck_archive.py` validates
+the whole bundle without extracting archive paths, stores images under generated
+host-managed filenames, and sends metadata to Java's `importDeck` action.
+`importCustomDeck(deckId, entries, replace)` returns the target deck ID and inserts definitions and copies in one
+transaction. Replacement removes only existing draw-pile copies; table and hand
+copies remain. New copies are allocated before old copies are deleted to prevent
+ID reuse while Python still holds visual state. A repeated upload request reuses
+its generated image paths rather than duplicating cards.
+
+Passing deck ID `0` creates a new deck inside the same import transaction, so a
+failed import leaves no empty deck behind. `saveTableLayout(deckOrders, handOrders,
+tableIds)` saves every pile's order and membership together and rejects omitted
+decks or duplicated/missing copies. The single-deck overload remains available.
+
+Python tracks pile labels, owner seats, board positions, and cards' original piles
+in memory. It enforces ownership, exposes only opaque pile IDs and counts to peers,
+and returns cards to their original piles. These properties remain outside SQLite
+while host-restart restoration is deferred. No schema migration is needed.
+Python reconciles the committed snapshot before publishing it, including recovery
+after a lost Java response. Export packages the existing image files and metadata
+without modifying SQLite. No schema changes or reusable-template tables are needed.
+The bundle does not contain visual state or hand ownership and is not a game save.
 
 The hosting player runs the backend and owns the authoritative SQLite file.
 Joining browsers receive permitted card data and images through the host's
@@ -162,10 +219,9 @@ root. The original `virtualTabletop/CardTest.java` remains a standalone deck
 visualization program, not a JUnit test.
 
 Default-card seeding and the database operations needed by `index.html` are
-implemented. Remaining work is runtime game-model integration and the host's
-HTTP/networking/frontend adapter. Actual image URL loading must be verified
-when the team's web-serving code is available. Python and `index.html` have
-not been modified by this database integration change.
+implemented and connected to Python's browser room actions. Visible cards use
+stored image URLs. Custom-card creation is connected through the Create Card
+form and Java service; background-selection controls remain future frontend work.
 
 Schema verification passed using a temporary file-backed SQLite database:
 initialization; shared definitions with multiple copies; independent deck
@@ -316,7 +372,8 @@ Retain the returned IDs in the host's current-room state.
 | Move from a hand onto the open table | `unassignCard(instanceId)`; the card remains identifiable but no coordinates are stored |
 | Return to Deck | `returnCardToDeck(instanceId, deckId, 0)` to match the frontend's current return-to-top behavior |
 | Gather All & Reset | `gatherCardsToDeck(deckId, selectedOffDeckIds, true)` to gather the room's selected table/hand copies and shuffle |
-| Add custom card | First store/transfer its image on the host, then `createCardDefinition(name, relativePath)` and `addCardToDeck(deckId, cardId)` |
+| Create Card | Python validates/stores the image, then calls Java's `createCard` action and `createCustomCard(name, relativePath)` to atomically register a definition and one table copy. |
+| Drag a card into a hand zone | Python's `drop` action determines the logical hand zone and saves the new owner through Java; other players receive hidden artwork/name fields. |
 | Change table background | `setBackgroundImagePath(relativePath)`; read `getBackgroundImageUrl()` |
 
 The gather call automatically keeps copies already in the target deck. Supply
@@ -355,10 +412,10 @@ Use `instanceId` as the frontend object's identity, for example
 for the image source, rather than generating identity and filenames from suit
 and rank. Custom cards do not have to be standard playing cards.
 
-The existing modal expects `card.face.value`, `card.face.isFace`, and `card.suit`.
-Those are not fields in the approved database schema. The frontend should hide
-those details for generic custom cards or receive optional standard-card
-metadata from game code; it must not assume every `CardView` has `face` or `suit`.
+The card context menu uses the returned name rather than assuming suit/rank.
+`card.face.value`, `card.face.isFace`, and `card.suit` are not fields in the
+approved database schema. The Python adapter supplies standard-card metadata
+when appropriate; generic custom cards have no suit or rank.
 `CardDefinition.imageUrl()` is also available when listing the catalog; a JSON
 adapter must explicitly include that computed value if its serializer only
 serializes record components.
@@ -370,15 +427,19 @@ adapter must filter it before responding to a player, especially for private
 hands and hidden draw order. Its `cards` list is ordered by instance ID; use
 each container's `position` to reconstruct its order.
 
-### Work still needed outside this database component
+### Current web adapter
 
-The Java web adapter must serve `index.html` and the managed image folders,
-serialize the Java records into JSON, associate requests with players, validate
-allowed actions, and call these methods. It should broadcast results only after
-database changes succeed. The frontend must send actions to that adapter and
-render the returned state. There is no HTTP server or JSON library added by this
-change. `assetUrl()` constructs a URL; it does not make the image web-accessible.
-The Python TCP code remains unchanged and is not called by this database layer.
+`DatabaseServer.java` implements the loopback JSON service. Python continues to
+serve `index.html`, managed image files, and the public room API. It retains
+player authentication and visibility filtering and sends validated room layouts
+to Java for transactionally saving card state. `assetUrl()` constructs a URL;
+Python's image route serves its bytes. Custom-card creation is now connected:
+the image file is stored under `images/custom/<session>/<room>/<seat>/` and the
+relative path is registered with Java. One uploaded path identifies one creation
+request, so retries return the existing copy. Definitions and copies are inserted
+in one transaction. If a creation response is lost, the Python room reconciles
+committed new copies before accepting its next action. Background controls and
+full host-restart restoration remain future work.
 
 References: [SQLite JDBC driver](https://github.com/xerial/sqlite-jdbc),
 [SQLite foreign keys](https://www.sqlite.org/foreignkeys.html),

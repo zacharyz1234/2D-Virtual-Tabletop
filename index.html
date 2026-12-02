@@ -124,12 +124,27 @@
       text-align: center;
     }
 
+    .hand-zone.drop-target { border-color: #95d5b2; background: rgba(82, 183, 136, 0.3); }
+    .custom-card-form { width: min(390px, calc(100vw - 32px)); text-align: left; }
+    .custom-card-form label { display: block; margin: 14px 0 6px; font-size: 0.9rem; }
+    .custom-card-form input { width: 100%; padding: 9px; border: 1px solid #778da9; border-radius: 5px; background: #0d1b2a; color: white; user-select: text; }
+    .deck-tools { max-height: 90vh; overflow-y: auto; }
+    .deck-tools input[type="checkbox"] { width: auto; margin-right: 6px; }
+    .deck-tools select { width: 100%; }
+    .deck-tools .hint { margin-top: 8px; line-height: 1.5; }
+    #deck-message { padding: 0 20px; font-size: 0.85rem; background: #081c15; }
+    #deck-error { min-height: 1.4em; color: #ffb4ab; margin-top: 10px; }
+    #custom-card-error { color: #ffb4ab; min-height: 1.4em; margin-top: 10px; }
+    #card-context-title { color: #fff; font-weight: 600; overflow-wrap: anywhere; }
+    #card-context-menu button { display: block; }
+
     /* Interactive Deck Widget on Table */
-    #deck-pile {
+    .deck-pile {
       position: absolute;
       left: 165px;
-      top: 50%;
-      transform: translateY(-50%);
+      top: 200px;
+      user-select: none;
+      touch-action: none;
       width: 90px;
       height: 128px;
       border-radius: 8px;
@@ -151,14 +166,21 @@
       z-index: 5;
     }
 
-    #deck-pile:hover { filter: brightness(1.1); }
-    #deck-pile span {
+    .deck-pile.selected { outline: 3px solid #e9c46a; outline-offset: 5px; }
+    .deck-pile:hover { filter: brightness(1.1); }
+    .deck-pile span {
+      max-width: 100%;
+      max-height: 100%;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      box-sizing: border-box;
       background: rgba(0,0,0,0.75);
       padding: 4px 8px;
       border-radius: 4px;
       font-size: 0.78rem;
       font-weight: bold;
     }
+    #selected-deck { max-width: 220px; }
 
     /* added a confirmation for the shuffle */
     #shuffle-toast {
@@ -395,9 +417,13 @@
       <div class="hint">Drag cards, tokens, or dice | Click a die to roll | Right-click a card or token for its menu</div>
     </div>
     <div class="toolbar-group">
-      <button onclick="spawnCardFromDeck(false)">Draw Card</button>
-      <button class="secondary" onclick="dealSetup(5)">Deal 4 Players (5)</button>
-      <button class="secondary" onclick="shuffleDeck(true)">Shuffle Deck</button>
+      <label for="selected-deck">Deck</label><select id="selected-deck" onchange="selectDeck(this.value)" aria-label="Selected deck"></select>
+      <button id="draw-deck" onclick="spawnCardFromDeck(false)">Draw Card</button>
+      <button onclick="openCustomCardForm()">Create Card</button>
+      <button onclick="openDeckDialog('import')">Import Deck</button>
+      <button id="export-deck" onclick="openDeckDialog('export')">Export Deck</button>
+      <button id="deal-deck" class="secondary" onclick="dealSetup(5)">Deal 4 Players (5)</button>
+      <button id="shuffle-deck" class="secondary" onclick="shuffleDeck(true)">Shuffle Deck</button>
 
       <select id="token-size">
         <option value="small">Token: Small</option>
@@ -416,7 +442,7 @@
       </select>
       <button onclick="addDie()">Add Die</button>
 
-      <button class="danger" onclick="resetTable()">Gather All &amp; Reset</button>
+      <button class="danger" data-host-only onclick="resetTable()">Gather All &amp; Reset</button>
     </div>
     <div class="invite-container">
       <button id="invite-button" type="button" aria-expanded="false" aria-controls="invite-panel">Invite players</button>
@@ -429,6 +455,8 @@
       </div>
     </div>
   </header>
+
+  <div id="deck-message" role="status"></div>
 
   <div id="tabletop">
     <div id="shuffle-toast">Deck shuffled!</div>
@@ -447,31 +475,74 @@
       <div class="zone-label">Player 1 Hand Zone</div>
     </div>
 
-    <!-- deck pile -->
-    <div id="deck-pile" onclick="spawnCardFromDeck(false)" title="Click to draw a card">
-      <span id="deck-count">52 Cards</span>
-    </div>
+    <!-- Deck piles are rendered from shared room state. -->
   </div>
 
-  <!-- added a popup for card interaction, more descriptors and teleport to hand zones. -->
-  <div class="modal-overlay" id="card-modal" onclick="closeModal()">
-    <div class="modal-box" onclick="event.stopPropagation()">
-      <h3 id="modal-title">Card</h3>
-      <small id="modal-subtitle" style="color:#a8dadc;"></small>
-      <div class="modal-preview" id="modal-preview-box">
-        <img id="modal-img" src="" alt="Card">
-      </div>
+  <div id="card-context-menu" class="token-context-menu" role="menu" aria-label="Card options" hidden>
+    <div id="card-context-title" class="menu-label">Card</div>
+    <button type="button" role="menuitem" id="card-flip" onclick="flipActiveCard(); closeModal()">Flip Card</button>
+    <button type="button" role="menuitem" onclick="rotateActiveCard(); closeModal()">Rotate 90°</button>
+    <div class="menu-separator" role="separator"></div>
+    <button type="button" role="menuitem" onclick="moveActiveToZone('player1')">To P1 Hand</button>
+    <button type="button" role="menuitem" onclick="moveActiveToZone('player2')">To P2 Hand</button>
+    <button type="button" role="menuitem" onclick="moveActiveToZone('player3')">To P3 Hand</button>
+    <button type="button" role="menuitem" onclick="moveActiveToZone('player4')">To P4 Hand</button>
+    <div class="menu-separator" role="separator"></div>
+    <button type="button" role="menuitem" onclick="returnActiveToDeck()">Return to Deck</button>
+  </div>
+
+  <div class="modal-overlay" id="custom-card-modal" role="dialog" aria-modal="true" aria-labelledby="custom-card-title">
+    <form id="custom-card-form" class="modal-box custom-card-form">
+      <h3 id="custom-card-title">Create a custom card</h3>
+      <label for="custom-card-name">Card name</label>
+      <input id="custom-card-name" type="text" maxlength="100" required autocomplete="off">
+      <label for="custom-card-image">Card image</label>
+      <input id="custom-card-image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required>
+      <p class="hint">PNG, JPEG, GIF or WebP, up to 4 MB. Creates one card on the table.</p>
+      <p class="hint">Recommended: <strong>700 × 1000 pixels</strong>, portrait (7:10). Other sizes fit without cropping.</p>
+      <div class="modal-preview"><img id="custom-card-preview" alt="Selected card image" hidden></div>
+      <p id="custom-card-error" role="status"></p>
       <div class="modal-actions">
-        <button onclick="flipActiveCard()">Flip Card</button>
-        <button onclick="rotateActiveCard()">Rotate 90°</button>
-        <button class="secondary" onclick="moveActiveToZone('player1')">To P1 Hand</button>
-        <button class="secondary" onclick="moveActiveToZone('player2')">To P2 Hand</button>
-        <button class="secondary" onclick="moveActiveToZone('player3')">To P3 Hand</button>
-        <button class="secondary" onclick="moveActiveToZone('player4')">To P4 Hand</button>
-        <button class="danger full" onclick="returnActiveToDeck()">Return to Deck</button>
-        <button class="full" style="background:#415a77" onclick="closeModal()">Close</button>
+        <button type="button" id="custom-card-cancel" class="secondary" onclick="closeCustomCardForm()">Cancel</button>
+        <button type="submit" id="custom-card-submit">Create card</button>
       </div>
-    </div>
+    </form>
+  </div>
+
+  <div class="modal-overlay" id="deck-modal" role="dialog" aria-modal="true" aria-labelledby="deck-dialog-title">
+    <form id="deck-form" class="modal-box custom-card-form deck-tools">
+      <h3 id="deck-dialog-title">Import deck</h3>
+      <p class="hint">Selected deck: <strong id="deck-target-name"></strong></p>
+      <div id="deck-import-panel">
+        <label for="deck-file">Deck ZIP file</label>
+        <input id="deck-file" type="file" accept=".zip,application/zip" multiple>
+        <p class="hint">Select one or more portable ZIP files containing deck.json and images. Each new deck belongs to you. Up to 16 decks per room. Up to 500 card copies, 4 MB per image, and 256 MB compressed/uncompressed total.</p>
+        <label for="deck-import-mode">Import into the room</label>
+        <select id="deck-import-mode">
+          <option value="new" selected>Create separate new decks for me</option>
+          <option value="replace">Replace selected deck’s remaining draw pile</option>
+          <option value="append">Add to the bottom of the selected deck</option>
+        </select>
+        <p class="hint">Cards already on the table or in hands stay where they are. Card quantities and file order are preserved; you can shuffle afterward.</p>
+        <p class="hint">Exports from this app import directly. For your own bundle, put names, image filenames and quantities in deck.json (see README.md). This does not fetch images from a card-name-only deck list.</p>
+      </div>
+      <div id="deck-export-panel" hidden>
+        <label for="deck-export-name">Deck name</label>
+        <input id="deck-export-name" type="text" maxlength="100" value="Custom deck">
+        <label for="deck-export-scope">Cards to export</label>
+        <select id="deck-export-scope">
+          <option value="all">Draw pile plus cards on table/in hands</option>
+          <option value="remaining">Remaining draw pile only</option>
+        </select>
+        <label><input id="deck-export-custom" type="checkbox" checked>Custom cards only (exclude standard artwork)</label>
+        <p class="hint">Downloads one ZIP with names, quantities and image files. Positions and hand ownership are not included. You can export your own decks; P1 can also export the shared deck.</p>
+      </div>
+      <p id="deck-error" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" id="deck-cancel" class="secondary" onclick="closeDeckDialog()">Cancel</button>
+        <button type="submit" id="deck-submit">Import deck</button>
+      </div>
+    </form>
   </div>
 
   <div id="token-context-menu" class="token-context-menu" role="menu" aria-label="Token options" hidden>
@@ -508,6 +579,7 @@
 
   <script>
     const SUITS = ['HEARTS', 'DIAMONDS', 'SPADES', 'CLUBS'];
+    const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
     const FACES = [
       { name: 'ACE', value: 1, isFace: false, file: 'ace' },
       { name: 'TWO', value: 2, isFace: false, file: '2' },
@@ -524,7 +596,9 @@
       { name: 'KING', value: 13, isFace: true, file: 'king' }
     ];
 
-    let deck = [];
+    let decks = [];
+    let selectedDeckId = null;
+    let deckDialogTarget = null;
     let tableCards = [];
     let tokens = [];
     let dice = [];
@@ -535,6 +609,19 @@
     let pendingTokenImageId = null;
     const tokenMenu = document.getElementById('token-context-menu');
     const tokenImageInput = document.getElementById('token-image-input');
+    const cardMenu = document.getElementById('card-context-menu');
+    const customCardModal = document.getElementById('custom-card-modal');
+    const customCardForm = document.getElementById('custom-card-form');
+    let customCardImage = null;
+    let customCardReading = false;
+    let customCardSubmitting = false;
+    let customCardRequestId = null;
+    let customCardReadId = 0;
+    const deckModal = document.getElementById('deck-modal');
+    const deckForm = document.getElementById('deck-form');
+    let deckDialogMode = 'import';
+    let deckBusy = false;
+    let deckImportRequestId = [];
 
     // Shared drag state
     let dragTarget = null;
@@ -544,6 +631,7 @@
     let movedDuringDrag = false;
 
     function getTexturePath(card) {
+      if (card.imageUrl) return card.imageUrl;
       if (!card.face) return '';
       return `images/Card Face Textures/${card.face.file}_of_${card.suit.toLowerCase()}.png`;
     }
@@ -560,10 +648,61 @@
     // feature for shuffling deck added
     function shuffleDeck() { sendAction('shuffle').then(ok => { if (ok) showShuffleConfirmation(); }); }
 
+    function selectDeck(id) {
+      selectedDeckId = id;
+      updateDeckUI();
+    }
+
     function updateDeckUI() {
-      const deckEl = document.getElementById('deck-pile');
-      document.getElementById('deck-count').textContent = `${deck.length} Cards`;
-      deckEl.style.opacity = deck.length === 0 ? '0.3' : '1';
+      const select = document.getElementById('selected-deck');
+      const signature = JSON.stringify(decks.map(d => [d.id, d.name, d.owner]));
+      if (select.dataset.signature !== signature) {
+        select.replaceChildren(...decks.map(d => {
+          const option = document.createElement('option');
+          option.value = d.id; option.textContent = `${d.owner ? 'P' + d.owner : 'Shared'} — ${d.name}`;
+          return option;
+        }));
+        select.dataset.signature = signature;
+      }
+      select.value = selectedDeckId || '';
+      decks.forEach(d => {
+        const el = document.getElementById(d.id);
+        if (!el) return;
+        el.classList.toggle('selected', d.id === selectedDeckId);
+        el.style.opacity = d.count ? '1' : '0.55';
+        el.querySelector('span').textContent = `${d.owner ? 'P' + d.owner : 'Shared'}: ${d.name}\n${d.count} cards`;
+        el.setAttribute('aria-label', `${d.owner ? 'P' + d.owner : 'Shared'} deck: ${d.name}, ${d.count} cards`);
+      });
+      updateDeckControls();
+    }
+
+    function updateDeckControls() {
+      const selected = decks.find(d => d.id === selectedDeckId);
+      const playable = selected && (selected.owner === null || selected.owner === playerSeat);
+      for (const id of ['draw-deck', 'deal-deck', 'shuffle-deck']) document.getElementById(id).disabled = !connected || !playable;
+      document.getElementById('export-deck').disabled = !connected || !selected || !(selected.owner === playerSeat || (selected.owner === null && playerSeat === 1));
+    }
+
+    function createDeckDOM(pile) {
+      const el = document.createElement('div');
+      el.id = pile.id; el.className = 'deck-pile'; el.tabIndex = 0;
+      el.setAttribute('role', 'button');
+      el.title = 'Click to select and draw. Drag to move your deck. Use the deck selector for toolbar actions.';
+      const label = document.createElement('span'); label.style.whiteSpace = 'pre-line'; el.appendChild(label);
+      attachDrag(el, pile);
+      el.addEventListener('click', () => {
+        selectDeck(pile.id);
+        if (movedDuringDrag) { movedDuringDrag = false; return; }
+        if (!movedDuringDrag && (pile.owner === null || pile.owner === playerSeat)) spawnCardFromDeck();
+      });
+      el.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectDeck(pile.id); spawnCardFromDeck(); }
+        if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key) && !pile.locked) {
+          e.preventDefault();
+          sendAction('moveDeck', {deckId:pile.id, x:pile.x + (e.key === 'ArrowRight' ? 10 : e.key === 'ArrowLeft' ? -10 : 0), y:pile.y + (e.key === 'ArrowDown' ? 10 : e.key === 'ArrowUp' ? -10 : 0)});
+        }
+      });
+      document.getElementById('tabletop').appendChild(el);
     }
 
     function spawnCardFromDeck() { sendAction('draw'); }
@@ -578,16 +717,26 @@
       updateCardStyle(el, card);
 
       const img = document.createElement('img');
-      if (card.face) img.src = getTexturePath(card);
-      img.alt = card.face ? `${card.face.name} of ${card.suit}` : 'Face-down card';
+      if (card.imageUrl || card.face) img.src = getTexturePath(card);
+      img.alt = card.name || (card.face ? `${card.face.name} of ${card.suit}` : 'Face-down card');
       el.appendChild(img);
 
       attachDrag(el, card);
 
-      el.addEventListener('dblclick', () => openModal(card.id));
+      el.tabIndex = 0;
+      el.setAttribute('aria-haspopup', 'menu');
+      el.addEventListener('dblclick', e => openModal(card.id, e.clientX, e.clientY));
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        openModal(card.id);
+        e.stopPropagation();
+        openModal(card.id, e.clientX, e.clientY);
+      });
+      el.addEventListener('keydown', e => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+          e.preventDefault();
+          const rect = el.getBoundingClientRect();
+          openModal(card.id, rect.right, rect.top);
+        }
       });
 
       document.getElementById('tabletop').appendChild(el);
@@ -602,9 +751,9 @@
       el.title = card.hand ? `P${card.hand}'s hand${card.locked ? ' (private)' : ' (your hand)'}` : 'Shared table';
       const img = el.querySelector('img');
       if (img) {
-        if (card.face) img.src = getTexturePath(card);
+        if (card.imageUrl || card.face) img.src = getTexturePath(card);
         else img.removeAttribute('src');
-        img.alt = card.face ? `${card.face.name} of ${card.suit}` : 'Face-down card';
+        img.alt = card.name || (card.face ? `${card.face.name} of ${card.suit}` : 'Face-down card');
       }
     }
 
@@ -650,6 +799,7 @@
     }
 
     function openTokenMenu(token, x, y) {
+      closeModal();
       closeTokenMenu();
       activeTokenId = token.id;
       dragTarget = null;
@@ -686,6 +836,14 @@
     window.addEventListener('resize', () => closeTokenMenu());
     window.addEventListener('blur', () => closeTokenMenu());
     document.addEventListener('keydown', e => {
+      if (deckModal.classList.contains('active')) {
+        if (e.key === 'Escape') closeDeckDialog();
+        if (e.key === 'Tab') {
+          const fields = [...deckForm.querySelectorAll('input, select, button')].filter(el => !el.disabled && el.getClientRects().length);
+          if (e.shiftKey && document.activeElement === fields[0]) { e.preventDefault(); fields.at(-1).focus(); }
+          else if (!e.shiftKey && document.activeElement === fields.at(-1)) { e.preventDefault(); fields[0].focus(); }
+        }
+      }
       if (tokenMenu.hidden) return;
       if (e.key === 'Escape' || e.key === 'Tab') {
         closeTokenMenu(true);
@@ -722,8 +880,8 @@
       const id = pendingTokenImageId;
       pendingTokenImageId = null;
       if (!file || !id) return;
-      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > 500000) {
-        alert('Choose a PNG, JPEG, GIF or WebP image under 500 KB.');
+      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_IMAGE_BYTES) {
+        alert('Choose a PNG, JPEG, GIF or WebP image up to 4 MB.');
         return;
       }
       const reader = new FileReader();
@@ -781,43 +939,251 @@
       dragTarget.item.y = (e.clientY - tableRect.top) / boardScale - dragOffsetY;
       dragTarget.el.style.left = `${dragTarget.item.x}px`;
       dragTarget.el.style.top = `${dragTarget.item.y}px`;
+      highlightHandDrop(dragTarget.item);
       if (Date.now() - lastMoveSent > 80) {
         lastMoveSent = Date.now();
-        sendAction('move', {id: dragTarget.item.id, x: dragTarget.item.x, y: dragTarget.item.y});
+        const pile = decks.some(d => d.id === dragTarget.item.id);
+        sendAction(pile ? 'moveDeck' : 'move', {id: dragTarget.item.id, deckId: pile ? dragTarget.item.id : selectedDeckId, x: dragTarget.item.x, y: dragTarget.item.y});
       }
     });
 
     window.addEventListener('mouseup', () => {
-      if (dragTarget && movedDuringDrag) sendAction('move', {id: dragTarget.item.id, x: dragTarget.item.x, y: dragTarget.item.y});
+      if (dragTarget && movedDuringDrag) {
+        const item = dragTarget.item;
+        const isCard = tableCards.some(card => card.id === item.id);
+        const pile = decks.some(d => d.id === item.id);
+        sendAction(pile ? 'moveDeck' : isCard ? 'drop' : 'move', {id: item.id, deckId:pile ? item.id : selectedDeckId, x: item.x, y: item.y});
+      }
+      document.querySelectorAll('.hand-zone').forEach(zone => zone.classList.remove('drop-target'));
       dragTarget = null;
     });
-    window.addEventListener('blur', () => { dragTarget = null; });
+    window.addEventListener('blur', () => {
+      dragTarget = null;
+      document.querySelectorAll('.hand-zone').forEach(zone => zone.classList.remove('drop-target'));
+    });
+
+    function highlightHandDrop(item) {
+      const isCard = tableCards.some(card => card.id === item.id);
+      const board = document.getElementById('tabletop').getBoundingClientRect();
+      const x = board.left + (item.x + 42) * boardScale;
+      const y = board.top + (item.y + 60) * boardScale;
+      document.querySelectorAll('.hand-zone').forEach(zone => {
+        const rect = zone.getBoundingClientRect();
+        zone.classList.toggle('drop-target', isCard && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+      });
+    }
 
     // functions for pop ups
-    function openModal(cardId) {
+    function openModal(cardId, x = null, y = null) {
       const card = tableCards.find(c => c.id === cardId);
       if (!card || card.locked) { closeModal(); return; }
+      const opening = cardMenu.hidden || activeCardId !== cardId || x !== null;
+      closeTokenMenu();
       activeCardId = cardId;
-
-      document.getElementById('modal-title').textContent =
-        card.faceDown ? 'Face-Down Card' : `${card.face.name} of ${card.suit}`;
-      document.getElementById('modal-subtitle').textContent =
-        card.faceDown ? 'Flip to reveal card details' : `Value: ${card.face.value} | Face Card: ${card.face.isFace}`;
-
-      const img = document.getElementById('modal-img');
-      if (card.face) img.src = getTexturePath(card);
-      else img.removeAttribute('src');
-      img.style.visibility = card.faceDown ? 'hidden' : 'visible';
-
-      document.getElementById('card-modal').classList.add('active');
+      document.getElementById('card-context-title').textContent = card.faceDown ? 'Face-down card' : (card.name || 'Card');
+      document.getElementById('card-flip').textContent = card.hand ? 'Play face up' : (card.faceDown ? 'Flip face up' : 'Flip face down');
+      cardMenu.hidden = false;
+      if (opening) {
+        const rect = document.getElementById(card.id).getBoundingClientRect();
+        cardMenu.style.left = `${Math.max(8, Math.min(x ?? rect.right, innerWidth - cardMenu.offsetWidth - 8))}px`;
+        cardMenu.style.top = `${Math.max(8, Math.min(y ?? rect.top, innerHeight - cardMenu.offsetHeight - 8))}px`;
+        cardMenu.querySelector('button').focus({preventScroll: true});
+      }
     }
 
     function closeModal() {
-      document.getElementById('card-modal').classList.remove('active');
+      cardMenu.hidden = true;
       activeCardId = null;
     }
 
+    cardMenu.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); });
+    document.addEventListener('pointerdown', e => { if (!cardMenu.contains(e.target)) closeModal(); });
+    document.addEventListener('contextmenu', e => { if (!cardMenu.contains(e.target)) closeModal(); });
+    window.addEventListener('resize', closeModal);
+    window.addEventListener('blur', closeModal);
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && customCardModal.classList.contains('active')) closeCustomCardForm();
+      if (e.key === 'Tab' && customCardModal.classList.contains('active')) {
+        const fields = [...customCardForm.querySelectorAll('input:not(:disabled), button:not(:disabled)')];
+        if (e.shiftKey && document.activeElement === fields[0]) { e.preventDefault(); fields.at(-1).focus(); }
+        else if (!e.shiftKey && document.activeElement === fields.at(-1)) { e.preventDefault(); fields[0].focus(); }
+      }
+      if (cardMenu.hidden) return;
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        const owner = document.getElementById(activeCardId);
+        closeModal();
+        owner?.focus({preventScroll: true});
+        if (e.key === 'Escape') e.preventDefault();
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault();
+        const items = [...cardMenu.querySelectorAll('button')];
+        const current = items.indexOf(document.activeElement);
+        let next = e.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        if (e.key === 'Home') next = 0;
+        if (e.key === 'End') next = items.length - 1;
+        items[next].focus();
+      }
+    });
+
+    function openCustomCardForm() {
+      closeModal(); closeTokenMenu();
+      customCardModal.classList.add('active');
+      document.getElementById('custom-card-name').focus();
+    }
+
+    function closeCustomCardForm() {
+      if (customCardSubmitting) return;
+      customCardModal.classList.remove('active');
+      customCardReadId++;
+      customCardReading = false;
+      customCardImage = null;
+      customCardRequestId = null;
+      customCardForm.reset();
+      document.getElementById('custom-card-preview').hidden = true;
+      document.getElementById('custom-card-preview').removeAttribute('src');
+      document.getElementById('custom-card-error').textContent = '';
+    }
+
+    document.getElementById('custom-card-image').addEventListener('change', async e => {
+      const readId = ++customCardReadId;
+      customCardReading = false;
+      customCardImage = null;
+      customCardRequestId = null;
+      const preview = document.getElementById('custom-card-preview');
+      const error = document.getElementById('custom-card-error');
+      preview.hidden = true;
+      error.textContent = '';
+      const file = e.target.files[0];
+      if (!file) return;
+      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type) || file.size > MAX_IMAGE_BYTES) {
+        error.textContent = 'Choose a PNG, JPEG, GIF or WebP image up to 4 MB.';
+        return;
+      }
+      customCardReading = true;
+      try {
+        const image = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const decoded = new Image(); decoded.src = image;
+        await decoded.decode();
+        if (readId !== customCardReadId) return;
+        customCardImage = image;
+        preview.src = image; preview.hidden = false;
+      } catch {
+        if (readId === customCardReadId) error.textContent = 'This file could not be read as an image.';
+      } finally { if (readId === customCardReadId) customCardReading = false; }
+    });
+
+    document.getElementById('custom-card-name').addEventListener('input', () => { customCardRequestId = null; });
+
+    customCardForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      const error = document.getElementById('custom-card-error');
+      const name = document.getElementById('custom-card-name').value.trim();
+      if (!name || !customCardImage || customCardReading) {
+        error.textContent = 'Enter a name and wait for a valid image preview.'; return;
+      }
+      if (!connected || customCardSubmitting) return;
+      customCardRequestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      customCardSubmitting = true;
+      document.getElementById('custom-card-submit').disabled = true;
+      document.getElementById('custom-card-cancel').disabled = true;
+      error.textContent = 'Creating card…';
+      const success = await sendAction('createCard', {name, image: customCardImage, requestId: customCardRequestId});
+      customCardSubmitting = false;
+      document.getElementById('custom-card-submit').disabled = !connected;
+      document.getElementById('custom-card-cancel').disabled = false;
+      if (success) closeCustomCardForm();
+      else error.textContent = 'Could not create the card. Check the connection and try again.';
+    });
+
     function flipActiveCard() { sendAction('flip', {id: activeCardId}); }
+
+    function openDeckDialog(mode) {
+      if (!connected) return;
+      closeModal(); closeTokenMenu(); closeCustomCardForm();
+      deckDialogMode = mode;
+      deckDialogTarget = selectedDeckId;
+      const selected = decks.find(d => d.id === deckDialogTarget);
+      document.getElementById('deck-target-name').textContent = selected ? `${selected.owner ? 'P' + selected.owner : 'Shared'}: ${selected.name}` : '';
+      if (mode === 'export' && selected) document.getElementById('deck-export-name').value = selected.name;
+      document.getElementById('deck-import-panel').hidden = mode !== 'import';
+      document.getElementById('deck-export-panel').hidden = mode !== 'export';
+      document.getElementById('deck-dialog-title').textContent = mode === 'import' ? 'Import deck' : 'Export deck';
+      document.getElementById('deck-submit').textContent = mode === 'import' ? 'Import deck' : 'Export deck';
+      document.getElementById('deck-error').textContent = '';
+      deckModal.classList.add('active');
+      document.getElementById(mode === 'import' ? 'deck-file' : 'deck-export-name').focus();
+    }
+
+    function closeDeckDialog() {
+      if (deckBusy) return;
+      deckModal.classList.remove('active');
+      document.getElementById('deck-file').value = '';
+      deckImportRequestId = [];
+    }
+
+    document.getElementById('deck-file').addEventListener('change', () => { deckImportRequestId = []; });
+    document.getElementById('deck-import-mode').addEventListener('change', () => { deckImportRequestId = []; });
+    deckForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (deckBusy || !connected) return;
+      const error = document.getElementById('deck-error');
+      const name = document.getElementById('deck-export-name').value.trim();
+      const files = [...document.getElementById('deck-file').files];
+      const importMode = document.getElementById('deck-import-mode').value;
+      if (deckDialogMode === 'import' && (!files.length || files.some(file => !file.name.toLowerCase().endsWith('.zip') || !file.size || file.size > 256 * 1024 * 1024))) {
+        error.textContent = 'Choose a deck ZIP file up to 256 MB.'; return;
+      }
+      if (deckDialogMode === 'import' && files.length > 1 && importMode !== 'new') { error.textContent = 'Choose separate new decks when importing multiple ZIP files.'; return; }
+      if (deckDialogMode === 'export' && !name) { error.textContent = 'Enter a deck name.'; return; }
+      deckBusy = true;
+      document.getElementById('deck-submit').disabled = true;
+      document.getElementById('deck-cancel').disabled = true;
+      error.textContent = deckDialogMode === 'import' ? 'Importing deck…' : 'Preparing download…';
+      // Serialize against the browser's already queued actions.
+      await actionQueue;
+      try {
+        let lastImported;
+        if (deckDialogMode === 'import') {
+          for (let index = 0; index < files.length; index++) {
+            error.textContent = `Importing ${index + 1} of ${files.length}: ${files[index].name}…`;
+            deckImportRequestId[index] ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+            const params = new URLSearchParams({room, requestId:deckImportRequestId[index], mode:importMode, deckId:deckDialogTarget});
+            const response = await fetch('/api/deck/import?' + params, {method:'POST', body:files[index], headers:{'Content-Type':'application/zip','X-Player-Token':playerToken}, signal:AbortSignal.timeout(120000)});
+            const state = await response.json();
+            if (!response.ok) throw new Error(`${files[index].name}: ${state.error || 'Import failed'}. Earlier completed files remain imported; retrying will not duplicate them.`);
+            applyState(state); lastImported = state.importedDeck;
+            selectDeck(lastImported.id);
+            document.getElementById('deck-message').textContent = `Imported ${index + 1} of ${files.length} deck files. Last: “${lastImported.name}” (${lastImported.count} cards).`;
+            fitBoard();
+          }
+        } else {
+          const params = new URLSearchParams({room, deckId:deckDialogTarget, name, includeInPlay:String(document.getElementById('deck-export-scope').value === 'all'), customOnly:String(document.getElementById('deck-export-custom').checked)});
+          const response = await fetch('/api/deck/export?' + params, {headers:{'X-Player-Token':playerToken}, signal:AbortSignal.timeout(120000)});
+          if (!response.ok) { const data = await response.json(); throw new Error(data.error || 'Export failed'); }
+          const blob = await response.blob();
+          const objectUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = objectUrl;
+          link.download = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') + '.zip';
+          document.body.appendChild(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+          document.getElementById('deck-message').textContent = 'Selected deck exported with names and images.';
+          fitBoard();
+        }
+        deckBusy = false;
+        closeDeckDialog();
+      } catch (failure) { error.textContent = failure.message || 'Could not process the deck.'; }
+      finally {
+        deckBusy = false;
+        document.getElementById('deck-submit').disabled = !connected;
+        document.getElementById('deck-cancel').disabled = false;
+      }
+    });
 
     function rotateActiveCard() { sendAction('rotate', {id: activeCardId}); }
     // adjusted for 4 players
@@ -899,16 +1265,18 @@
     let actionQueue = Promise.resolve();
     function fitBoard() {
       const board = document.getElementById('tabletop');
-      boardScale = Math.min(innerWidth / 1200, Math.max(100, innerHeight - document.querySelector('header').offsetHeight) / 700);
+      const toolbarHeight = document.querySelector('header').offsetHeight + document.getElementById('deck-message').offsetHeight;
+      boardScale = Math.min(innerWidth / 1200, Math.max(100, innerHeight - toolbarHeight) / 700);
       board.style.transform = `scale(${boardScale})`;
     }
     function setConnection(value) {
       connected = value;
       status.textContent = value ? `You are P${playerSeat} — Room: ${room}` : 'Disconnected — reconnecting…';
-      document.querySelectorAll('header button, #card-modal button, #token-context-menu button').forEach(button => {
+      document.querySelectorAll('header button, #card-context-menu button, #token-context-menu button').forEach(button => {
         if (button.closest('.invite-container')) return;
-        button.disabled = !value;
+        button.disabled = !value || (button.hasAttribute('data-host-only') && playerSeat !== 1);
       });
+      updateDeckControls();
     }
     function applyState(state) {
       if (serverId !== state.serverId) { revision = -1; serverId = state.serverId; }
@@ -919,7 +1287,7 @@
         const label = document.querySelector(`#zone-player${seat} .zone-label`);
         label.textContent = `P${seat}${seat === playerSeat ? ' (You)' : ''} Hand — ${state.occupiedSeats.includes(seat) ? 'Joined' : 'Empty'}`;
       }
-      deck = state.deck;
+
       topZIndex = state.topZIndex;
       function reconcile(previous, incoming, create, style) {
         const ids = new Set(incoming.map(item => item.id));
@@ -932,6 +1300,8 @@
           if (!item) { item = data; create(item); }
           else if (dragTarget?.item !== item || data.locked) {
             if (data.locked && dragTarget?.item === item) dragTarget = null;
+            // Hidden-card responses omit these fields; do not retain them from an earlier public view.
+            if ('face' in data) { delete item.name; delete item.imageUrl; }
             Object.assign(item, data);
           }
           const el = document.getElementById(item.id);
@@ -942,6 +1312,9 @@
           return item;
         });
       }
+      const incomingDecks = state.decks.map(d => ({...d, locked: d.owner === null ? playerSeat !== 1 : d.owner !== playerSeat}));
+      decks = reconcile(decks, incomingDecks, createDeckDOM, () => {});
+      if (!decks.some(d => d.id === selectedDeckId)) selectedDeckId = (decks.find(d => d.owner === playerSeat) || decks[0])?.id;
       tableCards = reconcile(tableCards, state.tableCards, createCardDOM, updateCardStyle);
       tokens = reconcile(tokens, state.tokens, createTokenDOM, updateTokenAppearance);
       dice = reconcile(dice, state.dice, createDieDOM, (el, item) => { el.querySelector('.roll-num').textContent = item.value; });
@@ -980,6 +1353,7 @@
     }
     function sendAction(action, fields = {}) {
       if (!connected) return Promise.resolve(false);
+      fields = {deckId: selectedDeckId, ...fields};
       actionQueue = actionQueue.then(async () => {
         try {
           await request({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action, ...fields})});

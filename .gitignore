@@ -2,3 +2,6 @@
 /.tools/
 /data/
 *.class
+__pycache__/
+*.py[cod]
+/images/custom/

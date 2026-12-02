@@ -28,6 +28,7 @@ public final class TabletopDatabase implements AutoCloseable {
     }
     public record CardCopy(long instanceId, long cardId, Long deckId, Long handId, Long position) { }
     public record Hand(long handId, String ownerReference) { }
+    public record DeckEntry(String name, String imagePath, int quantity) { }
     /** Joined copy/design data for the web layer; visual properties remain in browser memory. */
     public record CardView(long instanceId, long cardId, String name, String imagePath,
                            String imageUrl, Long deckId, Long handId, Long position) { }
@@ -137,6 +138,64 @@ public final class TabletopDatabase implements AutoCloseable {
              ResultSet rows = statement.executeQuery()) {
             return rows.next() ? Optional.of(definition(rows)) : Optional.empty();
         }
+    }
+
+    /** One uploaded image path identifies one creation request; retries return the same copy. */
+    public synchronized CardView createCustomCard(String name, String imagePath) throws SQLException {
+        requireText(name, "name");
+        assetUrl(imagePath);
+        return write(() -> {
+            List<CardView> existing = views("WHERE d.image_path = ? ORDER BY c.instance_id", imagePath);
+            if (!existing.isEmpty()) {
+                if (!existing.get(0).name().equals(name)) throw new IllegalArgumentException("Creation request already used");
+                return existing.get(0);
+            }
+            long definition = createCardDefinition(name, imagePath).cardId();
+            long instance = insert("INSERT INTO card_instances(card_id) VALUES (?)", definition);
+            return views("WHERE c.instance_id = ?", instance).get(0);
+        });
+    }
+
+    /** Imports a complete bundle atomically; its unique upload paths also identify retries. */
+    public synchronized long importCustomDeck(long targetDeckId, List<DeckEntry> input, boolean replace) throws SQLException {
+        List<DeckEntry> entries = List.copyOf(input);
+        if (entries.isEmpty() || entries.size() > 500) throw new IllegalArgumentException("Expected 1–500 card entries");
+        long count = 0;
+        for (DeckEntry entry : entries) {
+            requireText(entry.name(), "name");
+            assetUrl(entry.imagePath());
+            if (entry.name().codePointCount(0, entry.name().length()) > 100 || entry.quantity() < 1 || entry.quantity() > 500) {
+                throw new IllegalArgumentException("Invalid name or quantity");
+            }
+            count += entry.quantity();
+        }
+        if (count > 500) throw new IllegalArgumentException("Deck exceeds 500 card copies");
+        return write(() -> {
+            try (PreparedStatement statement = prepare("SELECT c.deck_id FROM card_definitions d JOIN card_instances c ON c.card_id = d.card_id WHERE d.image_path = ? AND c.deck_id IS NOT NULL", entries.get(0).imagePath());
+                 ResultSet rows = statement.executeQuery()) {
+                if (rows.next()) return rows.getLong(1); // Retry of a committed upload.
+            }
+            long deckId = targetDeckId == 0 ? insert("INSERT INTO decks DEFAULT VALUES") : targetDeckId;
+            requireContainer(Container.DECK, deckId);
+            List<CardCopy> replaced = replace ? contained(Container.DECK, deckId) : List.of();
+            // Allocate new identities while old rows still exist: INTEGER PRIMARY KEY can reuse
+            // deleted high IDs, which would make browsers confuse old pieces with imported ones.
+            long position = nextPosition(Container.DECK, deckId);
+            java.util.Map<List<String>, Long> definitions = new java.util.HashMap<>();
+            for (DeckEntry entry : entries) {
+                var key = List.of(entry.name(), entry.imagePath());
+                Long definition = definitions.get(key);
+                if (definition == null) {
+                    definition = createCardDefinition(entry.name(), entry.imagePath()).cardId();
+                    definitions.put(key, definition);
+                }
+                for (int i = 0; i < entry.quantity(); i++) {
+                    insert("INSERT INTO card_instances(card_id, deck_id, position) VALUES (?, ?, ?)", definition, deckId, position++);
+                }
+            }
+            for (CardCopy old : replaced) update("DELETE FROM card_instances WHERE instance_id = ?", old.instanceId());
+            return deckId;
+        });
     }
 
     public synchronized List<CardDefinition> listCardDefinitions() throws SQLException {
@@ -277,6 +336,52 @@ public final class TabletopDatabase implements AutoCloseable {
     public synchronized TableSnapshot getTableSnapshot() throws SQLException {
         return transaction("BEGIN", () -> new TableSnapshot(listDeckIds(), listHands(),
                 views("ORDER BY c.instance_id"), getBackgroundImageUrl().orElse(null)));
+    }
+
+    /** Atomically saves a complete room layout proposed by the host's game logic.
+     * Every existing copy must appear exactly once. Visual state is deliberately excluded.
+     */
+    public synchronized void saveTableLayout(long deckId, List<Long> deckOrder,
+            java.util.Map<Long, List<Long>> handOrders, List<Long> tableIds) throws SQLException {
+        saveTableLayout(java.util.Map.of(deckId, deckOrder), handOrders, tableIds);
+    }
+
+    public synchronized void saveTableLayout(java.util.Map<Long, List<Long>> deckOrders,
+            java.util.Map<Long, List<Long>> handOrders, List<Long> tableIds) throws SQLException {
+        java.util.Map<Long, List<Long>> decks = new java.util.LinkedHashMap<>();
+        deckOrders.forEach((id, ids) -> decks.put(id, List.copyOf(ids)));
+        java.util.Map<Long, List<Long>> hands = new java.util.LinkedHashMap<>();
+        handOrders.forEach((hand, ids) -> hands.put(hand, List.copyOf(ids)));
+        List<Long> table = List.copyOf(tableIds);
+        write(() -> {
+            if (!decks.keySet().equals(new HashSet<>(listDeckIds()))) {
+                throw new IllegalArgumentException("Layout must include every room deck");
+            }
+            for (long hand : hands.keySet()) { requireContainer(Container.HAND, hand); }
+            List<Long> supplied = new ArrayList<>();
+            decks.values().forEach(supplied::addAll);
+            hands.values().forEach(supplied::addAll);
+            supplied.addAll(table);
+            Set<Long> expected = new HashSet<>(views("ORDER BY c.instance_id").stream()
+                    .map(CardView::instanceId).toList());
+            if (supplied.size() != expected.size() || !new HashSet<>(supplied).equals(expected)) {
+                throw new IllegalArgumentException("Layout must contain every room copy exactly once");
+            }
+            // Clear positions first so swaps cannot violate unique position constraints.
+            update("UPDATE card_instances SET deck_id = NULL, hand_id = NULL, position = NULL");
+            for (var entry : decks.entrySet()) {
+                for (int i = 0; i < entry.getValue().size(); i++) {
+                    update("UPDATE card_instances SET deck_id = ?, position = ? WHERE instance_id = ?", entry.getKey(), i, entry.getValue().get(i));
+                }
+            }
+            for (var entry : hands.entrySet()) {
+                for (int i = 0; i < entry.getValue().size(); i++) {
+                    update("UPDATE card_instances SET hand_id = ?, position = ? WHERE instance_id = ?",
+                            entry.getKey(), i, entry.getValue().get(i));
+                }
+            }
+            return null;
+        });
     }
 
     private List<CardView> views(String suffix, Object... args) throws SQLException {
