@@ -1,6 +1,7 @@
 package virtualTabletop.database;
 
 import com.google.gson.*;
+import virtualTabletop.TabletopState;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -16,6 +17,7 @@ public final class DatabaseServer {
     private final Path directory;
     private final Path assets;
     private final Map<String, Room> rooms = new HashMap<>();
+    private final Map<String, TabletopState> tables = new HashMap<>();
     private record Room(TabletopDatabase db, long deckId, List<TabletopDatabase.Hand> hands) { }
 
     private DatabaseServer(Path directory, Path assets) { this.directory = directory; this.assets = assets; }
@@ -41,7 +43,7 @@ public final class DatabaseServer {
     private synchronized void handle(HttpExchange exchange) throws IOException {
         try {
             if (exchange.getRequestURI().getPath().equals("/health") && exchange.getRequestMethod().equals("GET")) {
-                reply(exchange, 200, Map.of("service", "tabletop-java-database", "version", 1));
+                reply(exchange, 200, Map.of("service", "tabletop-java-database", "version", 2));
                 return;
             }
             if (!exchange.getRequestURI().getPath().equals("/room") || !exchange.getRequestMethod().equals("POST")) {
@@ -51,8 +53,8 @@ public final class DatabaseServer {
             if (exchange.getRequestHeaders().getFirst("Origin") != null) {
                 reply(exchange, 403, Map.of("error", "Use the Python host")); return;
             }
-            byte[] bytes = exchange.getRequestBody().readNBytes(1048577);
-            if (bytes.length > 1048576) throw new IllegalArgumentException("Database request too large");
+            byte[] bytes = exchange.getRequestBody().readNBytes(8 * 1024 * 1024 + 1);
+            if (bytes.length > 8 * 1024 * 1024) throw new IllegalArgumentException("Database request too large");
             JsonObject request = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
             String session = text(request, "session");
             String name = text(request, "room");
@@ -60,13 +62,13 @@ public final class DatabaseServer {
                 throw new IllegalArgumentException("Invalid room identity");
             }
             String action = text(request, "action");
-            if (!Set.of("open", "save", "createCard", "importDeck").contains(action)) throw new IllegalArgumentException("Unknown database action");
+            if (!Set.of("open", "save", "createCard", "importDeck", "table").contains(action)) throw new IllegalArgumentException("Unknown database action");
             String key = session + "/" + name;
             // Hex avoids Windows reserved filenames and case-insensitive room-name collisions.
             String fileName = HexFormat.of().formatHex(name.getBytes(StandardCharsets.UTF_8)) + ".db";
             Room room = rooms.get(key);
             if (room == null) {
-                if (!action.equals("open") && !Files.isRegularFile(directory.resolve(session).resolve(fileName))) {
+                if (!action.equals("open") && !action.equals("table") && !Files.isRegularFile(directory.resolve(session).resolve(fileName))) {
                     throw new IllegalArgumentException("Open the room before saving it");
                 }
                 if (rooms.size() >= 100) throw new IllegalArgumentException("Database room limit reached; restart both services");
@@ -84,6 +86,20 @@ public final class DatabaseServer {
                     }
                     rooms.put(key, room);
                 } catch (Exception failure) { db.close(); throw failure; }
+            }
+            // The browser sandbox uses its own state manager. Original database
+            // operations below remain available to callers that do not use live tables.
+            if (action.equals("table")) {
+                TabletopState table = tables.get(key);
+                if (table == null) {
+                    table = new TabletopState(room.db(), room.hands(), assets, session);
+                    tables.put(key, table);
+                }
+                reply(exchange, 200, table.request(request));
+                return;
+            }
+            if (tables.containsKey(key) && !action.equals("open")) {
+                throw new IllegalArgumentException("Use the tabletop API to change an active table");
             }
             if (action.equals("importDeck")) {
                 List<TabletopDatabase.DeckEntry> entries = new ArrayList<>();
@@ -128,6 +144,8 @@ public final class DatabaseServer {
                 reply(exchange, 200, Map.of("deckId", room.deckId(), "hands", room.hands(),
                         "snapshot", room.db().getTableSnapshot()));
             }
+        } catch (TabletopState.RequestError failure) {
+            reply(exchange, failure.status, Map.of("error", failure.getMessage()));
         } catch (IllegalArgumentException | IllegalStateException | NullPointerException | JsonParseException | ArithmeticException failure) {
             reply(exchange, 400, Map.of("error", "Invalid database request: " + failure.getMessage()));
         } catch (Exception failure) {

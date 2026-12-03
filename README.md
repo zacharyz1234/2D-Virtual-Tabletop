@@ -24,17 +24,29 @@ up to four players on the same local network.
 | --- | --- | --- |
 | `pythonBackend/client.py` | Serves the page, image files, and shared room API. | Yes, on the host's computer. |
 | `index.html` | Browser interface for cards, tokens, dice, and player hands. | Yes; open it through the Python server. |
-| `virtualTabletop/database/` | Local Java service that seeds cards and stores room deck order and hands in SQLite. | Yes, on the host's computer. |
-| `virtualTabletop/Main.java` | Earlier Java console game prototype. | No; runs separately from the browser game. |
+| `virtualTabletop/database/` | Local Java HTTP service and SQLite storage for card definitions, copies, deck order, and hands. | Yes, on the host's computer. |
+| `virtualTabletop/TabletopState.java` | Authoritative tabletop state, seats, permissions, private views, cards, tokens, and dice. | Yes; loaded by the Java service. |
+| `virtualTabletop/Game.java` and `Main.java` | Original Java console game, preserved unchanged. | No; runs separately. |
 
 **The app uses Browser → Python room server → local Java service → SQLite.**
-Python handles player permissions, live coordinates, tokens, dice, and hidden
-card views. Java/JDBC transactionally stores card copies, deck order, and hand
-membership. Custom card creation uploads artwork to the host and registers the
-name/image reference through Java. Deck ownership, labels, positions, and original
-pile associations are maintained by Python for the current hosting session.
-Visual-state restoration and table-background
-selection are not yet implemented.
+Java owns live room state and validates all tabletop actions. `TabletopState` is a sandbox
+state manager: it has no turn order, scoring, win conditions, or game-specific rules.
+It assigns P1–P4 seats, checks ownership, filters private card identities, and updates
+cards, decks, tokens and dice. Card location changes are saved transactionally through
+JDBC before Java publishes the new state. Failed actions leave the previous state intact.
+
+Python serves the frontend and images, detects the invite IP, validates/stores uploaded
+files, and reads/writes portable ZIP archives. It forwards authenticated requests to
+Java; it no longer keeps a second copy of room state or calculates tabletop actions.
+The browser handles input and rendering, including optimistic drag previews, and polls
+for Java's player-specific snapshot. Retried requests carry the same ID so Java can
+avoid repeating a successful mutation (the latest 4,096 receipts per room are retained).
+
+Live coordinates, token images, dice, seats, and deck ownership are held in Java memory.
+Full visual-state restoration and table-background selection are not implemented.
+Restart both services together after backend changes. On a Java restart, recovered
+in-play cards are placed face down with no hand owner, so newly assigned seats cannot
+inherit someone else's private hand. Export custom decks before ending a session.
 
 ## Requirements
 
@@ -95,7 +107,7 @@ Server for gameplay. The page requires the room API provided by
 `pythonBackend/client.py`; a static file server cannot supply it.
 
 To stop hosting, press **Ctrl+C** in the Python terminal, then in the Java
-terminal. Token images and visual state are held in memory. Each new Python
+terminal. Token images and visual state are held in Java memory. Each new Python
 hosting run starts a new session; restoring an old table is not implemented.
 SQLite files are retained under `data/rooms/<session-id>/<encoded-room>.db`.
 Room names are hex-encoded in filenames to avoid Windows filename collisions.
@@ -351,6 +363,7 @@ To print the standard deck with the original visualization utility:
 .\mvnw.cmd compile exec:java "-Dexec.mainClass=virtualTabletop.CardTest"
 ```
 
+
 ## Troubleshooting
 
 | Problem | What to check |
@@ -376,7 +389,7 @@ To print the standard deck with the original visualization utility:
 index.html                                  Browser tabletop
 pythonBackend/client.py                     Active web/LAN room server
 images/Card Face Textures/                  Included card artwork
-virtualTabletop/                            Java console prototype
+virtualTabletop/                            Original Java classes plus separate TabletopState sandbox
 virtualTabletop/database/                   Java/JDBC database layer
 virtualTabletop/database/DatabaseServer.java Local database HTTP service
 pythonBackend/database_bridge.py            Python-to-Java HTTP adapter (no Python SQL)
